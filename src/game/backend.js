@@ -2,7 +2,7 @@
 // multiplayer). OFFLINE (server unreachable): runs the same service code against
 // localStorage — progress stays on this device and never reaches leaderboards.
 import { createService } from '../../shared/service.js';
-import { publicProfile } from '../../shared/progression.js';
+import { publicProfile, unlockAll } from '../../shared/progression.js';
 
 const TOKEN_KEY = 'sf_token';
 const OFFLINE_KEY = 'sf_offline_db_v1';
@@ -34,6 +34,7 @@ class OnlineBackend {
   async rename(username) { this.profile = (await this.req('POST', '/api/rename', { username })).profile; return this.profile; }
   async select(sel) { this.profile = (await this.req('POST', '/api/select', sel)).profile; return this.profile; }
   async buy(itemId) { const j = await this.req('POST', '/api/buy', { itemId }); this.profile = j.profile; return j; }
+  async customize(fighter, custom) { this.profile = (await this.req('POST', '/api/customize', { fighter, custom })).profile; return this.profile; }
   async careerTicket(fighter) { return (await this.req('POST', '/api/career/ticket', { fighter })).ticket; }
   async careerResult(ticketId, inputs) { const j = await this.req('POST', '/api/career/result', { ticketId, inputs }); this.profile = j.profile; return j; }
   async leaderboard(type) { return (await this.req('GET', '/api/leaderboard?type=' + type)).rows; }
@@ -61,7 +62,7 @@ class OfflineBackend {
   }
   async load() {
     const id = this.data.current;
-    this.raw = id ? this.data.profiles[id] : null;
+    this.raw = id ? unlockAll(this.data.profiles[id]) : null;
     this.profile = this.raw ? publicProfile(this.raw) : null;
     return this.profile;
   }
@@ -74,6 +75,7 @@ class OfflineBackend {
   async rename(u) { this.profile = await this.svc.rename(this.raw, u); return this.profile; }
   async select(sel) { this.profile = await this.svc.select(this.raw, sel); return this.profile; }
   async buy(itemId) { const j = await this.svc.buy(this.raw, itemId); this.profile = j.profile; return j; }
+  async customize(fighter, custom) { this.profile = await this.svc.customize(this.raw, fighter, custom); return this.profile; }
   async careerTicket(fighter) { return this.svc.careerTicket(this.raw, fighter); }
   async careerResult(ticketId, inputs) { const j = await this.svc.careerResult(this.raw, ticketId, inputs); this.profile = j.profile; return j; }
   async leaderboard() { return []; }

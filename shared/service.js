@@ -4,6 +4,7 @@
 import { rleDecode, hashString } from './core.js';
 import { replayMatch } from './sim.js';
 import { FIGHTERS } from './fighters.js';
+import { cleanCustom } from './powers.js';
 import {
   newProfile, careerOpponent, careerPosition, careerRewards, mpRewards, checkPins, applyStats, applyDaily, dayKey,
   fighterUnlockedByCareer, publicProfile, CATALOG_MAP, CAREER, elo, ownsSkin, ownsOutfit,
@@ -69,6 +70,16 @@ export function createService(db, { now = () => Date.now(), randomId, randomSeed
       return { profile: publicProfile(p), newPins: g.pins };
     },
 
+    // Free colour customisation (palette colours only).
+    async customize(p, fighter, custom) {
+      if (!FIGHTERS[fighter]) throw new Error('Unknown fighter');
+      p.custom = p.custom || {};
+      const c = cleanCustom(custom);
+      if (c) p.custom[fighter] = c; else delete p.custom[fighter];
+      await db.saveProfile(p);
+      return publicProfile(p);
+    },
+
     // Server decides the opponent; the client cannot pick an easier fight.
     async careerTicket(p, fighter) {
       if (!p.fighters.includes(fighter)) throw new Error('Fighter locked');
@@ -93,6 +104,8 @@ export function createService(db, { now = () => Date.now(), randomId, randomSeed
       const stats = s.stats[0];
       const pos = careerPosition(t.index);
       const rew = careerRewards({ won, stats, stage: pos.stage, boss: t.opp.boss, frames: s.frame, encore: pos.done });
+      rew.matchPoints = Math.round((stats.points || 0) / 10);
+      rew.points += rew.matchPoints;
       p.coins += rew.coins;
       addPoints(p, rew.points, 'career');
       applyStats(p, stats);
@@ -111,29 +124,50 @@ export function createService(db, { now = () => Date.now(), randomId, randomSeed
       return { verified: true, won, rewards: rew, daily, newPins: g.pins, newFighters: g.fighters, stageCleared, profile: publicProfile(p), stats, frames: s.frame };
     },
 
-    // Called only by the server's own online match simulation.
+    // Called only by the server's own online match simulation (1v1 helper).
     async onlineResult(pa, pb, winnerSlot, stats, frames) {
+      return this.brawlResult([pa, pb], winnerSlot, stats, frames);
+    },
+
+    // Free-for-all result for any number of players. Ratings change pairwise by final placing
+    // (multi-player Elo); rewards scale with placing and in-match points.
+    async brawlResult(players, winnerSlot, stats, frames) {
+      const n = players.length;
       const res = [];
       const tooShort = frames < 60 * 20;
-      const recent = (p, oid) => (p.history || []).filter((h) => h.mode === 'online' && h.vsId === oid && now() - h.t < 86400000).length;
-      const ra = pa.rating, rb = pb.rating;
-      const da = elo(ra, rb, winnerSlot === 0 ? 1 : 0);
-      for (const [slot, p, o, d] of [[0, pa, pb, da], [1, pb, pa, -da]]) {
-        const won = winnerSlot === slot;
-        // anti-farming: repeated games vs the same rival in 24h stop paying out, very short games never do
-        const farm = recent(p, o.id) >= 5 || tooShort;
-        const rew = farm ? { coins: 0, points: 0 } : mpRewards({ won, stats: stats[slot] });
+      const recent = (p, oid) => (p.history || []).filter((h) => h.mode === 'online' && (h.vsId === oid || (h.vsIds || []).includes(oid)) && now() - h.t < 86400000).length;
+      const place = (i) => stats[i].place || (i === winnerSlot ? 1 : 2);
+      const k = n > 2 ? Math.max(8, Math.round(32 / (n - 1)) * 2) : 32;
+      const deltas = players.map((p, i) => {
+        let d = 0;
+        players.forEach((o, j) => {
+          if (i === j || !o) return;
+          const sc = place(i) < place(j) ? 1 : place(i) > place(j) ? 0 : 0.5;
+          d += elo(p.rating, o.rating, sc, k);
+        });
+        return n > 2 ? Math.round(d / 2) : d;
+      });
+      for (let i = 0; i < n; i++) {
+        const p = players[i];
+        if (!p) { res.push(null); continue; }
+        const others = players.filter((o, j) => o && j !== i);
+        const won = winnerSlot === i;
+        // anti-farming: repeated games vs the same rivals in 24h stop paying out, very short games never do
+        const farm = tooShort || others.every((o) => recent(p, o.id) >= 5);
+        const rew = farm ? { coins: 0, points: 0 } : mpRewards({ won, stats: stats[i], place: place(i), n });
         p.coins += rew.coins;
         addPoints(p, rew.points, 'online');
+        const d = deltas[i];
         if (!farm) { p.rating = Math.max(100, p.rating + d); p.ratedGames++; }
         if (won) { p.wins++; p.mpWins++; } else { p.losses++; p.mpLosses++; }
-        applyStats(p, stats[slot]);
-        const daily = applyDaily(p, dayKey(now()), stats[slot], { mpWin: won });
+        applyStats(p, stats[i]);
+        const daily = applyDaily(p, dayKey(now()), stats[i], { mpWin: won });
         for (const c of daily) { p.coins += c.coins; p.dailyDone++; }
         const g = grantPins(p);
-        p.history = [...(p.history || []), { t: now(), mode: 'online', won, vs: o.selected.fighter, vsName: o.username, vsId: o.id, combo: stats[slot].maxCombo }].slice(-30);
+        const o = others[0];
+        p.history = [...(p.history || []), { t: now(), mode: 'online', won, place: place(i), players: n, vs: o ? o.selected.fighter : '', vsName: n > 2 ? `${n - 1} rivals` : o ? o.username : '', vsId: o ? o.id : '', vsIds: others.map((x) => x.id), combo: stats[i].maxCombo }].slice(-30);
         await db.saveProfile(p);
-        res.push({ won, rewards: rew, ratingDelta: farm ? 0 : d, farmLimited: farm, daily, newPins: g.pins, profile: publicProfile(p) });
+        res.push({ won, place: place(i), players: n, rewards: rew, ratingDelta: farm ? 0 : d, farmLimited: farm, daily, newPins: g.pins, profile: publicProfile(p) });
       }
       return res;
     },
@@ -148,6 +182,8 @@ export function createService(db, { now = () => Date.now(), randomId, randomSeed
         rows = profiles.filter((p) => sums[p.id]).map((p) => ({ name: p.username, value: sums[p.id], sub: `${p.wins}W ${p.losses}L` }));
       } else if (type === 'career') {
         rows = profiles.map((p) => ({ name: p.username, value: p.careerIndex, sub: `${p.careerWins}W ${p.careerLosses}L · best combo ${p.bestCombo}` })).filter((r) => r.value > 0);
+      } else if (type === 'score') {
+        rows = profiles.filter((p) => p.bestScore > 0).map((p) => ({ name: p.username, value: p.bestScore, sub: `best match score · ${p.kills || 0} KOs` }));
       } else if (type === 'ranked') {
         rows = profiles.filter((p) => p.ratedGames > 0).map((p) => ({ name: p.username, value: p.rating, sub: `${p.mpWins}W ${p.mpLosses}L` }));
       } else {

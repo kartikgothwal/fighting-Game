@@ -4,8 +4,9 @@
 // server (online authority + career replay verification).
 
 export const FPS = 60;
-export const ROUND_FRAMES = 60 * FPS; // 60 second rounds
+export const ROUND_FRAMES = 120 * FPS; // 2 minute rounds
 export const ROUNDS_TO_WIN = 2; // best of three
+export const MAX_ROUNDS = 3; // hard cap: never more than 3 rounds
 export const ARENA_RADIUS = 8.5;
 export const BODY_RADIUS = 0.36;
 export const PUSH_DIST = 0.78;
@@ -31,8 +32,13 @@ export const IN = {
   SSU: 1 << 11, // sidestep into the screen
   SSD: 1 << 12, // sidestep toward the camera
   DODGE: 1 << 13,
+  CHARGE: 1 << 14, // hold: charge power (+ slow heal); tap when full: unleash power
+  // simple controls: one punch and one kick button. Direction picks the move, mashing auto-combos.
+  PUNCH: 1 << 15,
+  KICK: 1 << 16,
 };
-export const BUTTONS = IN.LP | IN.HP | IN.LK | IN.HK | IN.SP | IN.BL | IN.ULT | IN.DODGE | IN.SSU | IN.SSD;
+export const INPUT_MASK = 0x1ffff;
+export const BUTTONS = IN.LP | IN.HP | IN.LK | IN.HK | IN.SP | IN.BL | IN.ULT | IN.DODGE | IN.SSU | IN.SSD | IN.CHARGE | IN.PUNCH | IN.KICK;
 
 // mulberry32 — integer only, fully deterministic across JS engines.
 export function makeRng(seed) {
@@ -86,8 +92,19 @@ export function rleDecode(rle, maxLen = 200000) {
   const out = [];
   for (let i = 0; i + 1 < rle.length; i += 2) {
     const v = rle[i], n = rle[i + 1];
-    if (!Number.isInteger(v) || !Number.isInteger(n) || v < 0 || v > 0x3fff || n < 0 || out.length + n > maxLen) throw new Error('bad input log');
+    if (!Number.isInteger(v) || !Number.isInteger(n) || v < 0 || v > INPUT_MASK || n < 0 || out.length + n > maxLen) throw new Error('bad input log');
     for (let k = 0; k < n; k++) out.push(v);
   }
   return out;
+}
+
+// Deterministic sin/cos (basic arithmetic only, identical on every JS engine).
+export function dsincos(a) {
+  const TAU = 6.283185307179586;
+  a -= TAU * Math.floor(a / TAU + 0.5); // [-pi, pi]
+  let sin = 0, cos = 0, term = a, n = 1;
+  for (let k = 0; k < 12; k++) { sin += term; term *= -(a * a) / ((n + 1) * (n + 2)); n += 2; }
+  term = 1; n = 0;
+  for (let k = 0; k < 12; k++) { cos += term; term *= -(a * a) / ((n + 1) * (n + 2)); n += 2; }
+  return [sin, cos];
 }

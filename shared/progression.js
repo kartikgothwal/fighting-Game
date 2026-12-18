@@ -110,6 +110,16 @@ export function catalog() {
 export const CATALOG = catalog();
 export const CATALOG_MAP = Object.fromEntries(CATALOG.map((i) => [i.id, i]));
 
+// Everything is unlocked for every player: all fighters, sneakers, outfits, effects, victories and arena skins.
+const ALL_FIGHTERS = ROSTER.map((f) => f.id);
+const ALL_ITEMS = CATALOG.filter((i) => i.type !== 'fighter').map((i) => i.id);
+export function unlockAll(p) {
+  if (!p) return p;
+  for (const f of ALL_FIGHTERS) if (!p.fighters.includes(f)) p.fighters.push(f);
+  for (const i of ALL_ITEMS) if (!p.items.includes(i)) p.items.push(i);
+  return p;
+}
+
 export function ownsSkin(profile, fighter, skin) {
   return skin === 'og' || profile.items.includes(`shoe-${fighter}-${skin}`);
 }
@@ -123,11 +133,11 @@ export function newProfile(id, username, seed) {
     id, username, seed: seed >>> 0, created: 0,
     coins: 300, points: 0, wins: 0, losses: 0, careerWins: 0, careerLosses: 0, mpWins: 0, mpLosses: 0,
     careerIndex: 0, bossWins: 0, bestCombo: 0, perfects: 0, ultKOs: 0, parries: 0, dailyDone: 0,
-    fighters: ROSTER.filter((f) => f.unlock.type === 'default').map((f) => f.id),
-    items: [], pins: [], rating: 1000, ratedGames: 0,
+    fighters: [...ALL_FIGHTERS],
+    items: [...ALL_ITEMS], pins: [], rating: 1000, ratedGames: 0,
     selected: { fighter: 'streetking', skins: {}, outfits: {}, effect: null, victory: null, arenaSkin: null },
     daily: { day: '', progress: {}, claimed: [] },
-    history: [],
+    history: [], upgrades: {}, custom: {}, bestScore: 0, kills: 0,
   };
 }
 
@@ -168,9 +178,12 @@ export function careerRewards({ won, stats, stage, boss, frames, encore }) {
   return { coins, points, lines };
 }
 
-export function mpRewards({ won, stats }) {
-  if (won) return { coins: 120 + Math.min(60, stats.maxCombo * 4), points: 250 + stats.hits * 3 };
-  return { coins: 30, points: 40 + stats.hits * 2 };
+export function mpRewards({ won, stats, place = won ? 1 : 2, n = 2 }) {
+  const matchPoints = Math.round((stats.points || 0) / 10);
+  if (won) return { coins: 120 + Math.min(60, stats.maxCombo * 4) + (n - 2) * 15, points: 250 + stats.hits * 3 + matchPoints, matchPoints };
+  // brawls: the higher you place, the more you earn
+  const bonus = Math.max(0, n - place) * 12;
+  return { coins: 30 + bonus, points: 40 + stats.hits * 2 + matchPoints, matchPoints };
 }
 
 // ---------------- daily challenges ----------------
@@ -219,6 +232,8 @@ export function applyStats(p, stats) {
   p.perfects += stats.perfect;
   p.parries += stats.parries;
   if (stats.ultKO) p.ultKOs++;
+  p.bestScore = Math.max(p.bestScore || 0, stats.points || 0);
+  p.kills = (p.kills || 0) + (stats.kills || 0);
 }
 
 export function fighterUnlockedByCareer(p) {
@@ -232,6 +247,7 @@ export function fighterUnlockedByCareer(p) {
 }
 
 export function publicProfile(p) {
+  unlockAll(p);
   const games = p.wins + p.losses;
   return {
     id: p.id, username: p.username, coins: p.coins, points: p.points, wins: p.wins, losses: p.losses,
@@ -239,7 +255,7 @@ export function publicProfile(p) {
     careerIndex: p.careerIndex, bossWins: p.bossWins, bestCombo: p.bestCombo, perfects: p.perfects, ultKOs: p.ultKOs, parries: p.parries,
     dailyDone: p.dailyDone, fighters: p.fighters, items: p.items, pins: p.pins, rating: p.rating, ratedGames: p.ratedGames,
     selected: p.selected, daily: p.daily, level: careerLevel(p), rank: rankName(p.rating), winRate: games ? Math.round((p.wins / games) * 100) : 0,
-    history: (p.history || []).slice(-10),
+    history: (p.history || []).slice(-10), upgrades: p.upgrades || {}, custom: p.custom || {}, bestScore: p.bestScore || 0, kills: p.kills || 0,
   };
 }
 

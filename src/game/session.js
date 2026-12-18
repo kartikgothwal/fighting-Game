@@ -1,5 +1,5 @@
 // Runs one match: local simulation (career / local versus / training) or online snapshot playback.
-import { createMatch, step } from '../../shared/sim.js';
+import { createMatch, step, matchPlayers } from '../../shared/sim.js';
 import { FIGHTERS } from '../../shared/fighters.js';
 import { IN } from '../../shared/core.js';
 import { ARENAS } from '../render/arena.js';
@@ -25,14 +25,19 @@ export class MatchSession {
     this.snaps = [];
     this.lastSent = -1;
     this.sendT = 0;
-    const fighters = [cfg.p1, cfg.p2].map((p, i) => ({ slot: i, id: p.fighter, skin: p.skin || 'og', outfit: p.outfit || 'base', boss: !!p.boss, effect: p.effect || null, victory: p.victory || null, fx: i ? -1 : 1, fz: 0 }));
+    const players = matchPlayers(cfg);
+    const fighters = players.map((p, i) => ({ slot: i, id: p.fighter, skin: p.skin || 'og', outfit: p.outfit || 'base', boss: !!p.boss, effect: p.effect || null, victory: p.victory || null, custom: p.custom || null, fx: i ? -1 : 1, fz: 0 }));
     this.fighters = fighters;
-    app.r3d.setupMatch({ arena: cfg.arena, arenaSkin, fighters });
-    this.hud = new Hud(app.hudRoot, { names, fighters, labels });
+    this.players = players;
+    this.you = mode === 'online' ? slot : 0;
+    app.r3d.setupMatch({ arena: cfg.arena, arenaSkin, fighters, you: this.you });
+    this.hud = new Hud(app.hudRoot, { names, fighters, labels, you: this.you, r3d: app.r3d });
     playMusic(ARENAS[cfg.arena] ? ARENAS[cfg.arena].music : 0, 1);
     if (mode === 'online') {
       this.view = null;
       net.on('snap', (m) => this.snaps.push({ at: performance.now(), s: m.s, ev: m.ev, fired: false }));
+      // the match may have ended while the VS screen was showing
+      if (app.pendingEnd) { const m = app.pendingEnd; app.pendingEnd = null; setTimeout(() => this.finishOnline(m), 0); }
     } else {
       this.sim = createMatch(cfg);
       this.handleEvents(this.sim.events);
@@ -46,7 +51,7 @@ export class MatchSession {
     if (s) this.hud.events(evs, s);
     for (const e of evs) {
       switch (e.t) {
-        case 'intro': announce(`${FIGHTERS[this.cfg.p1.fighter].name.toLowerCase()} versus ${FIGHTERS[this.cfg.p2.fighter].name.toLowerCase()}`); break;
+        case 'intro': announce(this.players.length > 2 ? `${this.players.length} fighter brawl` : `${FIGHTERS[this.players[0].fighter].name.toLowerCase()} versus ${FIGHTERS[this.players[1].fighter].name.toLowerCase()}`); break;
         case 'round': sfx('bell'); announce(e.final ? 'Final round' : `Round ${e.n}`); setIntensity(e.final ? 1.2 : 1); break;
         case 'fight': announce('Fight!', { pitch: 0.5, rate: 1.1 }); break;
         case 'hit': sfx(e.heavy || e.final ? 'hitHeavy' : 'hit'); break;
@@ -66,7 +71,13 @@ export class MatchSession {
         case 'ko': sfx('ko'); announce(e.winner < 0 ? 'Double K.O.' : 'K.O.!', { pitch: 0.4, rate: 0.8 }); break;
         case 'timeup': sfx('ko'); announce('Time!'); break;
         case 'roundWin': if (e.perfect) announce('Perfect!'); break;
-        case 'match': { const w = (this.sim || this.view).f[e.winner]; announce(`${w.name.toLowerCase()} wins`); break; }
+        case 'match': { const w = (this.sim || this.view).f[e.winner]; announce(`${(this.players.length > 2 ? this.names[e.winner] || w.name : w.name).toLowerCase()} wins`); break; }
+        case 'power': sfx('ult'); break;
+        case 'burst': sfx('hitHeavy'); break;
+        case 'powerReady': sfx('counter'); break;
+        case 'loot': sfx('coin'); break;
+        case 'lootDrop': sfx('pin'); break;
+        case 'elim': sfx('ko'); break;
         case 'phase2': announce('The emperor awakens'); break;
       }
     }
@@ -87,7 +98,9 @@ export class MatchSession {
       const p1 = pollPlayer('p1', { solo: this.mode !== 'local' });
       let p2 = 0;
       if (this.mode === 'local') p2 = pollPlayer('p2').bits;
-      const inputs = [p1.bits, p2];
+      const inputs = s.f.map(() => 0);
+      inputs[0] = p1.bits;
+      if (this.mode === 'local') inputs[1] = p2;
       if (this.mode === 'training') inputs[1] = this.trainingDummy();
       step(s, inputs);
       if (this.mode === 'career') this.inputLog.push(inputs[0]);
@@ -111,10 +124,10 @@ export class MatchSession {
   }
 
   tickOnline(dt) {
-    // send local input every frame it changes (plus a heartbeat)
+    // send local input every frame it changes (plus a heartbeat); spectators only watch
     const p = pollPlayer('p1', { solo: true });
     this.sendT += dt;
-    if (p.bits !== this.lastSent || p.pressed || this.sendT > 0.1) {
+    if (this.slot >= 0 && (p.bits !== this.lastSent || p.pressed || this.sendT > 0.1)) {
       this.net.send({ t: 'in', b: p.bits, p: p.pressed });
       this.lastSent = p.bits; this.sendT = 0;
     }

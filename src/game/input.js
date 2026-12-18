@@ -1,19 +1,18 @@
 // Keyboard (two players), gamepads and touch controls -> simulation input bitmasks.
 import { IN } from '../../shared/core.js';
 
+// Simple controls: move + 5 buttons. Hold back to block, mash PUNCH or KICK to combo,
+// direction + button picks the variant, SPECIAL becomes the ULTIMATE when the Sole Meter is full.
 export const KEYMAPS = {
   p1: {
-    LEFT: ['KeyA'], RIGHT: ['KeyD'], UP: ['KeyW', 'Space'], DOWN: ['KeyS'],
-    LP: ['KeyU'], HP: ['KeyI'], LK: ['KeyJ'], HK: ['KeyK'], SP: ['KeyO'], BL: ['KeyL'], ULT: ['KeyP'],
-    SSU: ['KeyQ'], SSD: ['KeyE'], DODGE: ['ShiftLeft'],
+    LEFT: ['KeyA'], RIGHT: ['KeyD'], UP: ['KeyW'], DOWN: ['KeyS'],
+    PUNCH: ['KeyJ'], KICK: ['KeyK'], SP: ['KeyL'], CHARGE: ['KeyI'], DODGE: ['Space'],
   },
-  // single-player also accepts arrow keys for movement
-  p1solo: { LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], UP: ['ArrowUp'], DOWN: ['ArrowDown'] },
+  // single-player also accepts arrow keys + Z X C V
+  p1solo: { LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], UP: ['ArrowUp'], DOWN: ['ArrowDown'], PUNCH: ['KeyZ'], KICK: ['KeyX'], SP: ['KeyC'], CHARGE: ['KeyV'] },
   p2: {
     LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], UP: ['ArrowUp'], DOWN: ['ArrowDown'],
-    LP: ['Numpad4', 'Comma'], HP: ['Numpad5', 'Period'], LK: ['Numpad1', 'KeyM'], HK: ['Numpad2', 'Slash'],
-    SP: ['Numpad6', 'Semicolon'], BL: ['Numpad3', 'Quote'], ULT: ['Numpad9', 'BracketRight'],
-    SSU: ['Numpad8', 'BracketLeft'], SSD: ['Numpad7', 'Backslash'], DODGE: ['Numpad0', 'ShiftRight'],
+    PUNCH: ['Numpad1', 'KeyM'], KICK: ['Numpad2', 'Comma'], SP: ['Numpad3', 'Period'], CHARGE: ['Numpad0', 'Slash'], DODGE: ['NumpadEnter', 'ShiftRight'],
   },
 };
 
@@ -52,22 +51,18 @@ function keyBits(map) {
 function padBits(pad) {
   if (!pad) return 0;
   const B = (i) => pad.buttons[i] && pad.buttons[i].pressed;
-  const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0, ry = pad.axes[3] || 0;
+  const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
   let b = 0;
   if (B(14) || ax < -0.45) b |= IN.LEFT;
   if (B(15) || ax > 0.45) b |= IN.RIGHT;
   if (B(12) || ay < -0.6) b |= IN.UP;
   if (B(13) || ay > 0.55) b |= IN.DOWN;
-  if (B(2)) b |= IN.LP;
-  if (B(3)) b |= IN.HP;
-  if (B(0)) b |= IN.LK;
-  if (B(1)) b |= IN.HK;
-  if (B(5)) b |= IN.SP;
-  if (B(4)) b |= IN.BL;
-  if (B(7)) b |= IN.ULT;
-  if (B(6)) b |= IN.DODGE;
-  if (ry < -0.6 || B(10)) b |= IN.SSU;
-  if (ry > 0.6 || B(11)) b |= IN.SSD;
+  if (B(2)) b |= IN.PUNCH; // X / Square
+  if (B(0)) b |= IN.KICK; // A / Cross
+  if (B(1)) b |= IN.SP; // B / Circle
+  if (B(3)) b |= IN.CHARGE; // Y / Triangle
+  if (B(4) || B(5)) b |= IN.DODGE; // bumpers
+  if (B(6) || B(7)) b |= IN.BL; // triggers: block / parry
   return b;
 }
 function pads() {
@@ -105,11 +100,10 @@ export function anyKeyDown() { return down.size > 0; }
 export function buildTouchControls(root) {
   root.innerHTML = `
     <div class="tc-stick" data-stick><div class="tc-knob"></div></div>
-    <div class="tc-buttons">
-      <button data-b="SSU" class="tc-s">SS▲</button><button data-b="SSD" class="tc-s">SS▼</button><button data-b="DODGE" class="tc-s">DODGE</button>
-      <button data-b="LP">LP</button><button data-b="HP">HP</button><button data-b="SP" class="tc-sp">SP</button>
-      <button data-b="LK">LK</button><button data-b="HK">HK</button><button data-b="BL" class="tc-bl">BLK</button>
-      <button data-b="GRAB" class="tc-s">GRAB</button><button data-b="ULT" class="tc-ult">ULT</button>
+    <div class="tc-buttons simple">
+      <button data-b="DODGE" class="tc-s">DODGE</button><button data-b="CHARGE" class="tc-chg">POWER</button>
+      <button data-b="PUNCH" class="tc-big">PUNCH</button><button data-b="KICK" class="tc-big">KICK</button>
+      <button data-b="SP" class="tc-sp tc-wide">SPECIAL</button>
     </div>`;
   const held = new Map();
   const update = () => {
@@ -121,7 +115,7 @@ export function buildTouchControls(root) {
   };
   root.querySelectorAll('[data-b]').forEach((btn) => {
     const name = btn.dataset.b;
-    const bit = name === 'GRAB' ? IN.LP | IN.LK : IN[name];
+    const bit = IN[name];
     const on = (e) => { e.preventDefault(); for (const t of e.changedTouches || [e]) held.set('b' + (t.identifier ?? 'm') + name, bit); btn.classList.add('on'); update(); };
     const off = (e) => { e.preventDefault(); for (const [k] of held) if (k.endsWith(name)) held.delete(k); btn.classList.remove('on'); update(); };
     btn.addEventListener('touchstart', on, { passive: false });

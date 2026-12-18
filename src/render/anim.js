@@ -298,6 +298,22 @@ export function targetPose(f, def, t, extra = {}) {
       break;
     }
     case 'lose': p = clonePose(POSES.kneel); break;
+    case 'charge': {
+      // powering up: low wide stance, fists clenched at the hips, body shaking
+      p = clonePose(POSES.chargeLow);
+      p.y = -0.2; p.spine[0] = 4; p.head[0] = -8;
+      p.lSh = [12, 0, 38]; p.rSh = [12, 0, -38]; p.lEl = [-70, 0, 0]; p.rEl = [-70, 0, 0];
+      const q = Math.sin(t * 40) * 1.5;
+      p.spine[2] += q; p.chest[2] -= q; p.y += Math.sin(t * 30) * 0.006;
+      break;
+    }
+    case 'power': {
+      // unleash: crouch, then burst upward with arms flung wide
+      const k = Math.min(1, (f.stf || 0) / 18);
+      const up = clonePose(POSES.flex); up.lSh = [0, 0, 150]; up.rSh = [0, 0, -150]; up.lEl = [-10, 0, 0]; up.rEl = [-10, 0, 0]; up.head = [-20, 0, 0]; up.y = 0.05; up.spine = [-12, 0, 0];
+      p = k < 1 ? lerpPose(POSES.chargeLow, up, ease(k)) : up;
+      break;
+    }
     case 'intro': {
       const k = Math.min(1, (extra.introT || 0) / 1.2);
       const showoff = clonePose(POSES[def.victory] || POSES.flex);

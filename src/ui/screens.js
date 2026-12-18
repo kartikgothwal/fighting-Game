@@ -6,6 +6,8 @@ import {
   CAREER, CAREER_TOTAL, careerPosition, stageStart, PINS, PIN_MAP, CATALOG, CATALOG_MAP, EFFECTS, VICTORIES, ARENA_SKINS, dailyFor, dayKey, rankName,
 } from '../../shared/progression.js';
 import { careerCfg } from '../../shared/service.js';
+import { POWERS, LOOT, PALETTE } from '../../shared/powers.js';
+import { MAX_ROUNDS } from '../../shared/core.js';
 import { ARENAS } from '../render/arena.js';
 import { skinColors } from '../render/models.js';
 import { MatchSession } from '../game/session.js';
@@ -45,8 +47,23 @@ function unlockText(f) {
 }
 function fighterSel(app, fid) {
   const p = app.profile;
-  return { fighter: fid, skin: selSkin(p, fid), outfit: selOutfit(p, fid), effect: p ? p.selected.effect : null, victory: p ? p.selected.victory : null };
+  return { fighter: fid, skin: selSkin(p, fid), outfit: selOutfit(p, fid), effect: p ? p.selected.effect : null, victory: p ? p.selected.victory : null, custom: customFor(p, fid) };
 }
+// navigator.clipboard only exists on https/localhost; LAN addresses (http://192.168…) need the fallback
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  return new Promise((resolve, reject) => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    ok ? resolve() : reject(new Error('copy failed'));
+  });
+}
+const inviteCode = () => new URLSearchParams(location.search).get('room');
+function customFor(p, fid) { return (p && p.custom && p.custom[fid]) || null; }
 
 function topbar(app, back = 'menu') {
   const p = app.profile;
@@ -86,7 +103,7 @@ function splash(app) {
     sfx('bell');
     window.removeEventListener('keydown', go);
     root.removeEventListener('pointerdown', go);
-    app.go(app.profile ? 'menu' : 'register');
+    app.go(app.profile ? (inviteCode() ? 'online' : 'menu') : 'register');
   };
   return {
     onReady() {
@@ -117,7 +134,7 @@ function register(app) {
   $(root, 'form').onsubmit = async (e) => {
     e.preventDefault();
     const u = e.target.u.value;
-    try { await app.backend.register(u); sfx('coin'); app.go('menu'); }
+    try { await app.backend.register(u); sfx('coin'); app.go(inviteCode() && app.backend.online ? 'online' : 'menu'); }
     catch (err) { $(root, '.err').textContent = err.message; sfx('deny'); }
   };
 }
@@ -139,16 +156,19 @@ function menu(app) {
     <nav class="menu-list">
       <div class="menu-logo">${brandMark('md')}<h1 class="game-title sm"><span class="t1">SOLE</span><span class="t2">FIGHTERS</span></h1></div>
       <button class="menu-btn big" data-go="career" data-nav><b>CAREER</b><small>${h(stageName)} · fight ${Math.min(p.careerIndex + 1, CAREER_TOTAL)}/${CAREER_TOTAL}</small></button>
-      <button class="menu-btn" data-go="online" data-nav><b>ONLINE VERSUS</b><small>Rooms · invite friends · quick match · ranked</small></button>
+      <button class="menu-btn" data-go="online" data-nav><b>ONLINE BRAWL</b><small>Rooms for any number of players · join by code · ranked 1v1</small></button>
+      <button class="menu-btn" data-go="bots" data-nav><b>BRAWL VS BOTS</b><small>Free-for-all against up to 7 AI fighters</small></button>
       <button class="menu-btn" data-go="local" data-nav><b>LOCAL VERSUS</b><small>2 players on this device (keyboard / gamepads)</small></button>
-      <button class="menu-btn" data-go="training" data-nav><b>TRAINING</b><small>Practice combos on a dummy</small></button>
       <div class="menu-row">
+        <button class="menu-btn sm" data-go="garage" data-nav>CUSTOMISE</button>
+        <button class="menu-btn sm" data-go="training" data-nav>TRAINING</button>
         <button class="menu-btn sm" data-go="collection" data-nav>COLLECTION</button>
-        <button class="menu-btn sm" data-go="shop" data-nav>SHOP</button>
-        <button class="menu-btn sm" data-go="profile" data-nav>PROFILE</button>
       </div>
       <div class="menu-row">
+        <button class="menu-btn sm" data-go="profile" data-nav>PROFILE</button>
         <button class="menu-btn sm" data-go="leaderboards" data-nav>RANKINGS</button>
+      </div>
+      <div class="menu-row">
         <button class="menu-btn sm" data-go="howto" data-nav>HOW TO PLAY</button>
         <button class="menu-btn sm" data-go="settings" data-nav>SETTINGS</button>
       </div>
@@ -178,6 +198,7 @@ function menu(app) {
       const g = b.dataset.go;
       if (g === 'local') app.go('select', { mode: 'local' });
       else if (g === 'training') app.go('select', { mode: 'training' });
+      else if (g === 'bots') app.go('select', { mode: 'bots' });
       else app.go(g);
     };
   });
@@ -201,7 +222,7 @@ function career(app) {
     return `<div class="stage ${state}">
       <div class="stage-h"><b>STAGE ${si + 1}</b><span>${h(st.name)}</span><em class="tier">${AI_TIERS[st.tier].label} AI</em></div>
       <div class="stage-nodes">${nodes}</div>
-      <div class="stage-blurb">${h(st.blurb)}${unlocks.length ? ` <b class="gold">Unlocks ${h(unlocks.join(', '))}.</b>` : ''}${st.boss ? ' <b class="gold">Boss reward: +500 coins, GOLDEN SOLE pin, EMPEROR SOLE unlock.</b>' : ''}</div>
+      <div class="stage-blurb">${h(st.blurb)}${st.boss ? ' <b class="gold">Boss reward: +500 coins and the GOLDEN SOLE pin.</b>' : ''}</div>
     </div>`;
   }).join('');
   const cur = pos.stage < CAREER.length ? CAREER[pos.stage] : null;
@@ -272,7 +293,9 @@ function select(app, params) {
           ${['s1', 's2', 's3'].map((k) => `<div class="mv"><kbd>${h(moves[k].input.replace('SP', 'SPECIAL').replace('f+', '→ + ').replace('b+', '← + '))}</kbd><b>${h(moves[k].name)}</b><span>${h(desc[k] || '')} · CD ${(moves[k].cooldown / 60).toFixed(1)}s</span></div>`).join('')}
           <div class="mv ult"><kbd>ULTIMATE</kbd><b>${h(moves.ult.name)}</b><span>${h(desc.ult || '')} Needs a full Sole Meter.</span></div>
           <div class="mv"><kbd>COMBO</kbd><b>${h(moves.sig.name)}</b><span>LP, LP, HP signature string</span></div>
+          <div class="mv pwr" style="--c:${POWERS[f.id].color}"><kbd>POWER</kbd><b>${h(POWERS[f.id].name)}</b><span>${h(POWERS[f.id].desc)}. Hold CHARGE to fill (heals a little), tap when full.</span></div>
         </div>
+        ${who === 0 ? '<button class="btn sm" data-garage data-nav>CUSTOMISE COLOURS</button>' : ''}
         <div class="shoe-block">
           <div class="eyebrow">SIGNATURE SNEAKER · ${h(f.sneaker.name)}</div>
           <div class="chips">${f.sneaker.colorways.map((cw) => { const own = owns(p, f.id, cw.id); return `<button class="chip ${c.skin === cw.id ? 'on' : ''} ${own ? '' : 'locked'}" data-skin="${cw.id}" title="${h(cw.name)}${own ? '' : ` — ${cw.price} coins in the shop`}"><i style="background:linear-gradient(135deg,${cw.upper} 50%,${cw.accent} 50%)"></i>${h(cw.name)}${own ? '' : ' 🔒'}</button>`; }).join('')}</div>
@@ -304,6 +327,8 @@ function select(app, params) {
     });
     const cf = $(root, '[data-confirm]');
     if (cf) cf.onclick = confirm;
+    const gb = $(root, '[data-garage]');
+    if (gb) gb.onclick = () => app.go('garage', { fighter: f.id, back: { to: 'select', params: { mode } } });
     preview();
   }
   let lastPrev = '';
@@ -313,14 +338,14 @@ function select(app, params) {
     const key = f.id + c.skin + c.outfit;
     if (key === lastPrev) return;
     lastPrev = key;
-    app.r3d.showcase({ fighters: [{ id: f.id, skin: c.skin, outfit: c.outfit, boss: false }], sneaker: { colors: skinColors(f.id, c.skin), style: f.sneaker.style } });
+    app.r3d.showcase({ fighters: [{ id: f.id, skin: c.skin, outfit: c.outfit, boss: false, custom: who === 0 ? customFor(p, f.id) : null }], sneaker: { colors: skinColors(f.id, c.skin), style: f.sneaker.style } });
   }
   async function confirm() {
     const f = pool[cursor];
     if (!p.fighters.includes(f.id)) { sfx('deny'); app.toast(unlockText(f)); return; }
     sfx('bell');
     const c = cos[who][f.id];
-    const pick = { fighter: f.id, skin: c.skin, outfit: c.outfit, effect: p.selected.effect, victory: p.selected.victory };
+    const pick = { fighter: f.id, skin: c.skin, outfit: c.outfit, effect: p.selected.effect, victory: p.selected.victory, custom: who === 0 ? customFor(p, f.id) : null };
     if (who === 0) app.backend.select({ fighter: f.id }).catch(() => {});
     announce(f.name.toLowerCase());
     if (mode === 'local') {
@@ -331,6 +356,8 @@ function select(app, params) {
       app.go('arenaSelect', { then: (arena) => runTraining(app, pick, arena) });
     } else if (mode === 'career') {
       runCareer(app, pick);
+    } else if (mode === 'bots') {
+      app.go('brawlSetup', { pick });
     }
   }
   render();
@@ -370,6 +397,7 @@ function arenaSkinFor(app, arena) {
 // ============================================================ VS SCREEN
 function vs(app, params) {
   const root = app.uiRoot;
+  if (params.fighters.length > 2) return vsBrawl(app, params);
   const [a, b] = params.fighters;
   const fa = FIGHTERS[a.fighter], fb = FIGHTERS[b.fighter];
   root.innerHTML = `<div class="vs">
@@ -385,6 +413,51 @@ function vs(app, params) {
   return { leave() { clearTimeout(t); } };
 }
 
+function vsBrawl(app, params) {
+  const root = app.uiRoot;
+  const fs = params.fighters;
+  root.innerHTML = `<div class="vs brawl-vs">
+    <div class="vs-mid"><div class="vs-v">BRAWL</div><div class="vs-sub">${fs.length} FIGHTERS · ${h(params.sub || '')}</div><div class="vs-arena">${h(ARENAS[params.arena].name)}</div></div>
+    <div class="brawl-grid">${fs.map((f, i) => `<div class="bg-card ${i === (params.you ?? 0) ? 'you' : ''}" style="--c:${skinColors(f.fighter, f.skin).glow};animation-delay:${0.08 * i}s"><b>${h(FIGHTERS[f.fighter].name)}</b><span>${h(params.names[i] || '')}</span></div>`).join('')}</div>
+  </div>`;
+  app.r3d.showcase({ fighters: fs.slice(0, 6).map((f) => ({ id: f.fighter, skin: f.skin, outfit: f.outfit, custom: f.custom })), vs: true, orbit: 0.3 });
+  sfx('ult');
+  announce(`${fs.length} fighter brawl. last one standing`);
+  stopMusic();
+  const t = setTimeout(() => params.then(), params.wait || 3400);
+  return { leave() { clearTimeout(t); } };
+}
+
+// ============================================================ BRAWL VS BOTS SETUP
+function brawlSetup(app, params) {
+  const root = app.uiRoot;
+  const p = app.profile;
+  const st = app.brawlPrefs = app.brawlPrefs || { bots: 3, tier: 'skilled', arena: 'flagship' };
+  const tiers = ['rookie', 'skilled', 'elite', 'champion', 'legend'];
+  function render() {
+    root.innerHTML = `${topbar(app)}
+    <div class="page brawl-setup"><div class="card">
+      <h2>BRAWL VS BOTS</h2>
+      <p class="muted">Free-for-all: everyone fights everyone. Last one standing wins the round, ${MAX_ROUNDS} rounds max, 2 minutes each. Loot drops appear at random — walk over one to grab its ability.</p>
+      <div class="eyebrow">OPPONENTS</div>
+      <div class="chips">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<button class="chip ${st.bots === n ? 'on' : ''}" data-bots="${n}">${n} BOT${n > 1 ? 'S' : ''}</button>`).join('')}</div>
+      <div class="eyebrow">BOT SKILL</div>
+      <div class="chips">${tiers.map((t) => `<button class="chip ${st.tier === t ? 'on' : ''}" data-tier="${t}">${h(AI_TIERS[t].label)}</button>`).join('')}</div>
+      <div class="eyebrow">ARENA</div>
+      <div class="chips">${Object.keys(ARENAS).map((a) => `<button class="chip ${st.arena === a ? 'on' : ''}" data-arena="${a}">${h(ARENAS[a].name)}</button>`).join('')}</div>
+      <button class="btn primary xl" data-go data-nav>START BRAWL ▶</button>
+    </div></div>`;
+    bindBack(app, root, () => app.go('select', { mode: 'bots' }));
+    $$(root, '[data-bots]').forEach((b) => b.onclick = () => { st.bots = +b.dataset.bots; sfx('click'); render(); });
+    $$(root, '[data-tier]').forEach((b) => b.onclick = () => { st.tier = b.dataset.tier; sfx('click'); render(); });
+    $$(root, '[data-arena]').forEach((b) => b.onclick = () => { st.arena = b.dataset.arena; sfx('click'); render(); app.r3d.showcase({ arena: st.arena, orbit: 0.12 }); });
+    $(root, '[data-go]').onclick = () => { sfx('bell'); runBots(app, params.pick, st); };
+  }
+  render();
+  app.r3d.showcase({ arena: st.arena, orbit: 0.12 });
+  void p;
+}
+
 // ============================================================ MATCH
 function matchScreen(app, params) {
   const root = app.uiRoot;
@@ -394,7 +467,19 @@ function matchScreen(app, params) {
   app.session = session;
   const pm = $(root, '.pause-menu');
   const togglePause = () => {
-    if (params.online) return app.toast('Online matches cannot be paused');
+    if (params.online) {
+      // online matches never pause; this menu only lets you leave (leaving mid-match counts as a loss)
+      const open = !pm.classList.contains('show');
+      pm.classList.toggle('show', open);
+      if (open) {
+        pm.innerHTML = `<div class="panel"><h2>${(params.slot ?? 0) < 0 ? 'SPECTATING' : 'MATCH MENU'}</h2><p class="muted small">Online matches keep running.</p>
+          <button class="btn primary" data-resume data-nav>BACK TO MATCH</button>
+          <button class="btn danger" data-quit data-nav>${(params.slot ?? 0) < 0 ? 'STOP WATCHING' : 'LEAVE MATCH (counts as a loss)'}</button></div>`;
+        $(pm, '[data-resume]').onclick = togglePause;
+        $(pm, '[data-quit]').onclick = () => { cleanup(); session.dispose(); app.session = null; app.updateTouch(false); params.onQuit ? params.onQuit() : app.go('menu'); };
+      }
+      return;
+    }
     const paused = session.togglePause();
     pm.classList.toggle('show', paused);
     if (paused) {
@@ -407,7 +492,7 @@ function matchScreen(app, params) {
       $(pm, '[data-resume]').onclick = togglePause;
       $(pm, '[data-resume]').focus();
       $(pm, '[data-quit]').onclick = () => { cleanup(); session.dispose(); app.session = null; app.updateTouch(false); params.onQuit ? params.onQuit() : app.go('menu'); };
-      $(pm, '[data-moves]').onclick = () => { $(pm, '.movelist').innerHTML = moveListHTML(params.cfg.p1.fighter); };
+      $(pm, '[data-moves]').onclick = () => { $(pm, '.movelist').innerHTML = moveListHTML((params.cfg.players ? params.cfg.players[Math.max(0, params.slot || 0)] : params.cfg.p1).fighter); };
       const dd = $(pm, '[data-dummy]'); if (dd) dd.onchange = () => { app.settings.dummy = dd.value; app.saveSettings(); };
       const dm = $(pm, '[data-meter]'); if (dm) dm.onchange = () => { app.settings.infiniteMeter = dm.checked; app.saveSettings(); };
     }
@@ -426,14 +511,18 @@ function matchScreen(app, params) {
 function moveListHTML(fid) {
   const m = movesFor(fid);
   const rows = [
-    ['LP / HP / LK / HK', 'Jab · Hook · Toe Tap (low) · Roundhouse (high)'],
-    ['↓ + attack', 'Crouch jab (low) · Sole Launcher (launcher) · Ankle Snap · Floor Sweep'],
-    ['→ + HP / LK / HK', 'Stride Punch · Push Kick · Heel Drop (overhead)'],
-    ['LP, LP, HP', m.sig.name + ' (signature combo)'],
-    ['LP+LK (or GRAB)', 'Throw — break by pressing LP or LK as you are grabbed'],
-    ['SPECIAL', m.s1.name], ['→ + SPECIAL', m.s2.name], ['← + SPECIAL', m.s3.name], ['ULTIMATE (full meter)', m.ult.name],
-    ['Hold ← / BLOCK', 'Block high & mid (crouch to block lows)'], ['Tap BLOCK as a hit lands', 'PARRY'],
-    ['SIDESTEP ▲ / ▼', 'Step around linear attacks'], ['DODGE or ←←', 'Backdash (DODGE has invincibility)'],
+    ['PUNCH (mash)', `Jab → Jab → ${m.sig.name} — your signature combo`],
+    ['KICK (mash)', `Toe Tap → ${m.kickfin.name}`],
+    ['→ + PUNCH / KICK', 'Stride Punch · Roundhouse'],
+    ['↓ + PUNCH / KICK', 'Sole Launcher (sends them flying) · Floor Sweep (knockdown)'],
+    ['← + PUNCH / KICK', 'Insole Hook · Push Kick'],
+    ['PUNCH + KICK', 'Throw (press PUNCH or KICK when grabbed to escape)'],
+    ['SPECIAL', m.s1.name], ['→ + SPECIAL', m.s2.name], ['← + SPECIAL', m.s3.name],
+    ['SPECIAL (meter full)', `ULTIMATE: ${m.ult.name}`],
+    ['Hold ←', 'Block (hold ↓ + ← for low attacks)'],
+    ['DODGE', 'Invincible backstep'],
+    ['Hold POWER', 'Charge your power bar + regain a little HP (you can\'t block)'],
+    ['Tap POWER (bar full)', `${POWERS[fid].name}: ${POWERS[fid].desc}`],
   ];
   return `<table>${rows.map(([a, b]) => `<tr><td><kbd>${h(a)}</kbd></td><td>${h(b)}</td></tr>`).join('')}</table>`;
 }
@@ -444,7 +533,7 @@ async function runCareer(app, pick) {
   try { ticket = await app.backend.careerTicket(pick.fighter); }
   catch (e) { app.toast(h(e.message), 'err'); app.go('career'); return; }
   const cfg = { ...careerCfg(ticket) };
-  cfg.p1 = { ...cfg.p1, skin: pick.skin, outfit: pick.outfit, effect: pick.effect, victory: pick.victory };
+  cfg.p1 = { ...cfg.p1, skin: pick.skin, outfit: pick.outfit, effect: pick.effect, victory: pick.victory, custom: pick.custom || null };
   const pos = careerPosition(ticket.index);
   const stage = CAREER[Math.min(pos.stage, CAREER.length - 1)];
   const opp = FIGHTERS[ticket.opp.fighter];
@@ -474,6 +563,21 @@ function runLocal(app, picks, arena) {
   app.go('vs', { fighters: [cfg.p1, cfg.p2], names, arena, sub: 'LOCAL VERSUS', then: () => app.go('match', { mode: 'local', cfg, names, labels: ['P1', 'P2'], arenaSkin: arenaSkinFor(app, arena), onEnd: (res) => app.go('results', { mode: 'local', res, cfg, picks, arena }) }) });
 }
 
+function runBots(app, pick, st) {
+  const pool = ROSTER.filter((f) => f.id !== 'emperor');
+  const rnd = (n) => Math.floor(Math.random() * n);
+  const players = [{ ...pick, ai: null }];
+  for (let i = 0; i < st.bots; i++) {
+    const f = pool[(rnd(pool.length) + i) % pool.length];
+    players.push({ fighter: f.id, skin: f.sneaker.colorways[rnd(f.sneaker.colorways.length)].id, outfit: 'base', ai: st.tier });
+  }
+  const cfg = { players, seed: (Math.random() * 2 ** 31) | 0, arena: st.arena, mode: 'bots' };
+  const names = [app.profile.username, ...players.slice(1).map((pl, i) => `BOT ${i + 1}`)];
+  const labels = ['YOU', ...players.slice(1).map(() => AI_TIERS[st.tier].label)];
+  const go = () => app.go('match', { mode: 'bots', cfg, names, labels, arenaSkin: arenaSkinFor(app, st.arena), onQuit: () => app.go('menu'), onEnd: (res) => app.go('results', { mode: 'bots', res, cfg, names, pick, st }) });
+  app.go('vs', { fighters: players, names, arena: st.arena, sub: `${AI_TIERS[st.tier].label} BOTS`, then: go });
+}
+
 function runTraining(app, pick, arena) {
   const dummy = ROSTER.find((f) => f.id !== pick.fighter && !f.boss).id;
   const cfg = { p1: pick, p2: { fighter: dummy }, seed: 7, arena, mode: 'training', ai: [null, null] };
@@ -492,8 +596,11 @@ function results(app, params) {
   const stats = res.stats || [];
   const youSlot = mode === 'online' ? params.slot : 0;
   const s = stats[youSlot] || {};
-  const won = mode === 'online' ? params.winner === youSlot : res.winner === 0;
-  const title = mode === 'local' ? `PLAYER ${res.winner + 1} WINS` : won ? 'VICTORY' : 'DEFEAT';
+  const won = mode === 'online' ? youSlot >= 0 && params.winner === youSlot : res.winner === 0;
+  const n = stats.length;
+  const standings = res.standings || (res.sim ? res.sim.f.map((f) => ({ slot: f.slot, name: (params.names || [])[f.slot] || f.name, fighter: f.id, pts: f.pts, wins: res.sim.wins[f.slot], place: res.sim.stats[f.slot].place, kills: res.sim.stats[f.slot].kills })).sort((a, b) => a.place - b.place) : null);
+  const ord = (k) => `${k}${['th', 'st', 'nd', 'rd'][k % 100 > 10 && k % 100 < 14 ? 0 : Math.min(k % 10, 4) % 4] || 'th'}`;
+  const title = mode === 'local' ? `PLAYER ${res.winner + 1} WINS` : won ? 'VICTORY' : n > 2 && s.place ? `${ord(s.place)} PLACE` : youSlot < 0 ? 'MATCH OVER' : 'DEFEAT';
   let rewardsHTML = '';
   let after = null;
   if (mode === 'career') {
@@ -504,6 +611,7 @@ function results(app, params) {
       rewardsHTML = `
         <div class="verify ${app.backend.online ? 'ok' : 'off'}">${app.backend.online ? '✔ SERVER-VERIFIED RESULT' : '✔ VERIFIED (OFFLINE — not ranked)'}</div>
         <div class="rewards">${v.rewards.lines.map(([l, c]) => `<div class="rw"><span>${h(l)}</span><b>+${c} ◎</b></div>`).join('')}
+          ${v.rewards.matchPoints ? `<div class="rw"><span>Match score ${Math.round(s.points || 0).toLocaleString('en-US')} → points</span><b>+${v.rewards.matchPoints}</b></div>` : ''}
           <div class="rw total"><span>SOLE COINS</span><b class="count" data-to="${v.rewards.coins}">0</b></div>
           <div class="rw total"><span>POINTS</span><b class="count" data-to="${v.rewards.points}">0</b></div>
           ${v.daily.map((d) => `<div class="rw gold"><span>DAILY: ${h(d.text)}</span><b>+${d.coins} ◎</b></div>`).join('')}
@@ -516,7 +624,7 @@ function results(app, params) {
     const r = params.result;
     if (r) {
       after = r;
-      rewardsHTML = `<div class="verify ok">✔ SERVER-AUTHORITATIVE MATCH${params.forfeit ? ' · OPPONENT FORFEITED' : ''}</div>
+      rewardsHTML = `<div class="verify ok">✔ SERVER-AUTHORITATIVE MATCH${params.forfeit ? ' · DECIDED BY FORFEIT' : ''}${r.players > 2 ? ` · ${ord(r.place)} OF ${r.players}` : ''}</div>
         <div class="rewards">
           <div class="rw total"><span>SOLE COINS</span><b class="count" data-to="${r.rewards.coins}">0</b></div>
           <div class="rw total"><span>POINTS</span><b class="count" data-to="${r.rewards.points}">0</b></div>
@@ -525,17 +633,21 @@ function results(app, params) {
           ${r.daily.map((d) => `<div class="rw gold"><span>DAILY: ${h(d.text)}</span><b>+${d.coins} ◎</b></div>`).join('')}
         </div>
         <div class="new-pins">${r.newPins.map((id) => `<div class="new-pin">${pinSVG(PIN_MAP[id], true, 110)}<b>${h(PIN_MAP[id].name)}</b></div>`).join('')}</div>`;
-    }
+    } else rewardsHTML = `<p class="muted">${youSlot < 0 ? 'You watched this match — you will be in the next one. Head back to the room.' : 'No rewards for this match.'}</p>`;
   } else {
-    rewardsHTML = '<p class="muted">Local matches are for fun and practice — rewards come from Career and Online.</p>';
+    rewardsHTML = `<p class="muted">${mode === 'bots' ? 'Bot brawls are for fun and practice — coins and ranked points come from Career and Online.' : 'Local matches are for fun and practice — rewards come from Career and Online.'}</p>`;
   }
   if (after && after.profile) app.backend.profile = after.profile;
-  const statRow = (label, k) => `<tr><td>${label}</td>${stats.map((x) => `<td>${typeof x[k] === 'boolean' ? (x[k] ? '✔' : '—') : Math.round(x[k] || 0)}</td>`).join('')}</tr>`;
+  const statRow = (label, k) => `<tr><td>${label}</td>${stats.map((x) => `<td>${typeof x[k] === 'boolean' ? (x[k] ? '✔' : '—') : Math.round(x[k] || 0).toLocaleString('en-US')}</td>`).join('')}</tr>`;
+  const table = n > 2 && standings
+    ? `<table class="res-stats standings"><tr><th>#</th><th>FIGHTER</th><th>PLAYER</th><th>ROUNDS</th><th>KOs</th><th>POINTS</th></tr>
+        ${standings.map((r) => `<tr class="${r.slot === youSlot ? 'me' : ''}"><td>${r.place}</td><td>${h(FIGHTERS[r.fighter].name)}</td><td>${h(r.name)}</td><td>${r.wins}</td><td>${r.kills}</td><td>${Math.round(r.pts).toLocaleString('en-US')}</td></tr>`).join('')}</table>`
+    : `<table class="res-stats"><tr><th></th><th>${mode === 'local' ? 'P1' : youSlot === 0 ? 'YOU' : 'P1'}</th><th>${mode === 'local' ? 'P2' : youSlot === 1 ? 'YOU' : 'OPPONENT'}</th></tr>
+        ${statRow('Rounds won', 'rounds')}${statRow('Match points', 'points')}${statRow('Max combo', 'maxCombo')}${statRow('Damage', 'dmg')}${statRow('Hits', 'hits')}${statRow('Specials', 'specials')}${statRow('Powers used', 'powers')}${statRow('Loot grabbed', 'loot')}${statRow('Parries', 'parries')}${statRow('Ultimate KO', 'ultKO')}</table>`;
   root.innerHTML = `<div class="results">
     <div class="panel">
       <h1 class="res-title ${won ? 'win' : 'lose'}">${h(title)}</h1>
-      <table class="res-stats"><tr><th></th><th>${mode === 'local' ? 'P1' : 'YOU'}</th><th>${mode === 'local' ? 'P2' : 'OPPONENT'}</th></tr>
-        ${statRow('Rounds won', 'rounds')}${statRow('Max combo', 'maxCombo')}${statRow('Damage', 'dmg')}${statRow('Hits', 'hits')}${statRow('Specials', 'specials')}${statRow('Parries', 'parries')}${statRow('Counter hits', 'counters')}${statRow('Ultimate KO', 'ultKO')}</table>
+      ${table}
       ${rewardsHTML}
       <div class="res-btns">${resultButtons(mode, won, params)}</div>
     </div>
@@ -552,7 +664,9 @@ function results(app, params) {
   btn('[data-change]', () => app.go('select', { mode: 'career' }));
   btn('[data-career]', () => app.go('career'));
   btn('[data-menu]', () => { if (mode === 'online' && params.leaveRoom) params.leaveRoom(); app.go('menu'); });
-  btn('[data-rematch]', () => runLocal(app, params.picks, params.arena));
+  btn('[data-rematch]', () => (mode === 'bots' ? runBots(app, params.pick, params.st) : runLocal(app, params.picks, params.arena)));
+  btn('[data-garage]', () => app.go('garage', { fighter: params.pick.fighter }));
+  btn('[data-reselect-bots]', () => app.go('select', { mode: 'bots' }));
   btn('[data-reselect]', () => app.go('select', { mode: 'local' }));
   btn('[data-room]', () => app.go('online', { resume: true }));
   const first = $(root, '.res-btns button'); if (first) first.focus();
@@ -560,6 +674,7 @@ function results(app, params) {
 function resultButtons(mode, won, params) {
   if (mode === 'career') return `<button class="btn primary" data-next data-nav>${won ? 'NEXT FIGHT ▶' : 'RETRY ▶'}</button><button class="btn" data-change data-nav>CHANGE FIGHTER</button><button class="btn" data-career data-nav>CAREER MAP</button><button class="btn ghost" data-menu data-nav>MENU</button>`;
   if (mode === 'local') return `<button class="btn primary" data-rematch data-nav>REMATCH</button><button class="btn" data-reselect data-nav>CHARACTER SELECT</button><button class="btn ghost" data-menu data-nav>MENU</button>`;
+  if (mode === 'bots') return `<button class="btn primary" data-rematch data-nav>REMATCH</button><button class="btn" data-reselect-bots data-nav>CHANGE FIGHTER</button><button class="btn" data-garage data-nav>CUSTOMISE</button><button class="btn ghost" data-menu data-nav>MENU</button>`;
   return `<button class="btn primary" data-room data-nav>BACK TO ROOM (REMATCH)</button><button class="btn ghost" data-menu data-nav>LEAVE</button>`;
 }
 
@@ -636,6 +751,51 @@ function shop(app, params = {}) {
   else if (first && first.fighter) app.r3d.showcase({ fighters: [{ id: first.fighter, skin: 'og' }], menu: true });
 }
 
+// ============================================================ GARAGE (colour customisation)
+function garage(app, params = {}) {
+  const root = app.uiRoot;
+  let fid = params.fighter && app.profile.fighters.includes(params.fighter) ? params.fighter : (app.profile.fighters.includes(app.profile.selected.fighter) ? app.profile.selected.fighter : app.profile.fighters[0]);
+  let lastPrev = '';
+  function render() {
+    const p = app.profile;
+    const f = FIGHTERS[fid];
+    const cur = customFor(p, fid) || {};
+    const pw = POWERS[fid];
+    const baseOf = f.look.outfits.find((o) => o.id === selOutfit(p, fid)) || f.look.outfits[0];
+    const sw = (k, list, def) => `<div class="pal"><span>${{ top: 'TOP', pants: 'PANTS', hair: 'HAIR' }[k]}</span><button class="sw def ${!cur[k] ? 'on' : ''}" data-c="${k}" data-v="" title="Outfit default" style="--s:${def}"></button>${list.map((c) => `<button class="sw ${cur[k] === c ? 'on' : ''}" data-c="${k}" data-v="${c}" style="--s:${c}"></button>`).join('')}</div>`;
+    root.innerHTML = `${topbar(app)}
+    <div class="page garage">
+      <div class="roster mini">${ROSTER.map((x) => `<button class="tile ${x.id === fid ? 'sel' : ''} ${p.fighters.includes(x.id) ? '' : 'locked'}" data-f="${x.id}" style="--c:${skinColors(x.id, selSkin(p, x.id)).upper};--g:${skinColors(x.id, 'og').glow}"><span class="tile-badge">${h(initials(x.name))}</span><span class="tile-name">${h(x.name)}</span></button>`).join('')}</div>
+      <div class="garage-cols">
+        <div class="card">
+          <div class="eyebrow">CUSTOMISE · FREE · SHOWN IN EVERY MODE</div>
+          <h2>${h(f.name)}</h2>
+          ${sw('top', PALETTE.top, baseOf.topColor)}${sw('pants', PALETTE.pants, baseOf.pants)}${sw('hair', PALETTE.hair, f.look.hairColor)}
+          <div class="eyebrow" style="margin-top:12px">SNEAKERS & OUTFIT</div>
+          <div class="chips">${f.sneaker.colorways.map((cw) => { const own = owns(p, fid, cw.id); return `<button class="chip ${selSkin(p, fid) === cw.id ? 'on' : ''} ${own ? '' : 'locked'}" data-skin="${cw.id}"><i style="background:linear-gradient(135deg,${cw.upper} 50%,${cw.accent} 50%)"></i>${h(cw.name)}${own ? '' : ' 🔒'}</button>`; }).join('')}</div>
+          <div class="chips">${f.look.outfits.map((o) => { const own = ownsOutfit(p, fid, o.id); return `<button class="chip ${selOutfit(p, fid) === o.id ? 'on' : ''} ${own ? '' : 'locked'}" data-outfit="${o.id}"><i style="background:linear-gradient(135deg,${o.topColor} 50%,${o.trim} 50%)"></i>${h(o.name || 'Default outfit')}${own ? '' : ' 🔒'}</button>`; }).join('')}</div>
+          <div class="mv pwr" style="--c:${pw.color}"><kbd>POWER</kbd><b>${h(pw.name)}</b><span>${h(pw.desc)}</span></div>
+        </div>
+      </div>
+    </div>`;
+    bindBack(app, root, () => (params.back ? app.go(params.back.to, params.back.params) : app.go('menu')));
+    $$(root, '[data-f]').forEach((b) => b.onclick = () => { fid = b.dataset.f; sfx('click'); render(); });
+    $$(root, '[data-c]').forEach((b) => b.onclick = async () => {
+      const next = { ...cur, [b.dataset.c]: b.dataset.v || undefined };
+      Object.keys(next).forEach((k) => next[k] === undefined && delete next[k]);
+      try { await app.backend.customize(fid, next); sfx('click'); render(); } catch (e) { sfx('deny'); app.toast(h(e.message), 'err'); }
+    });
+    $$(root, '[data-skin]').forEach((b) => b.onclick = async () => { if (!owns(p, fid, b.dataset.skin)) { sfx('deny'); app.toast('Unlock this colourway in the SHOP'); return; } await app.backend.select({ forFighter: fid, skin: b.dataset.skin }).catch(() => {}); sfx('click'); render(); });
+    $$(root, '[data-outfit]').forEach((b) => b.onclick = async () => { if (!ownsOutfit(p, fid, b.dataset.outfit)) { sfx('deny'); app.toast('Unlock this outfit in the SHOP'); return; } await app.backend.select({ forFighter: fid, outfit: b.dataset.outfit }).catch(() => {}); sfx('click'); render(); });
+    const key = fid + selSkin(p, fid) + selOutfit(p, fid) + JSON.stringify(cur);
+    if (key !== lastPrev) {
+      lastPrev = key;
+      app.r3d.showcase({ fighters: [{ id: fid, skin: selSkin(p, fid), outfit: selOutfit(p, fid), custom: customFor(p, fid) }], sneaker: { colors: skinColors(fid, selSkin(p, fid)), style: f.sneaker.style } });
+    }
+  }
+  render();
+}
+
 // ============================================================ PROFILE
 function profile(app) {
   const root = app.uiRoot;
@@ -650,7 +810,7 @@ function profile(app) {
       <form class="rename"><input name="u" value="${h(p.username)}" maxlength="16"><button class="btn sm">RENAME</button></form></div>
     </div>
     <div class="prof-grid">
-      ${[['TOTAL WINS', p.wins], ['TOTAL LOSSES', p.losses], ['WIN RATE', p.winRate + '%'], ['POINTS', p.points], ['SOLE COINS', p.coins], ['CAREER', pos.stage < CAREER.length ? CAREER[pos.stage].name : 'ENCORE'], ['CAREER W/L', `${p.careerWins}/${p.careerLosses}`], ['ONLINE W/L', `${p.mpWins}/${p.mpLosses}`], ['RANKING', `${p.rank} · ${p.rating}`], ['BEST COMBO', p.bestCombo], ['PERFECT ROUNDS', p.perfects], ['PARRIES', p.parries]].map(([l, v]) => `<div class="stat-card"><b>${h(v)}</b><span>${l}</span></div>`).join('')}
+      ${[['TOTAL WINS', p.wins], ['TOTAL LOSSES', p.losses], ['WIN RATE', p.winRate + '%'], ['POINTS', p.points], ['BEST MATCH SCORE', (p.bestScore || 0).toLocaleString('en-US')], ['KNOCKOUTS', p.kills || 0], ['SOLE COINS', p.coins], ['CAREER', pos.stage < CAREER.length ? CAREER[pos.stage].name : 'ENCORE'], ['CAREER W/L', `${p.careerWins}/${p.careerLosses}`], ['ONLINE W/L', `${p.mpWins}/${p.mpLosses}`], ['RANKING', `${p.rank} · ${p.rating}`], ['BEST COMBO', p.bestCombo], ['PERFECT ROUNDS', p.perfects], ['PARRIES', p.parries]].map(([l, v]) => `<div class="stat-card"><b>${h(v)}</b><span>${l}</span></div>`).join('')}
     </div>
     <div class="card"><div class="eyebrow">EQUIPPED</div>
       <div class="equip">
@@ -662,7 +822,7 @@ function profile(app) {
     </div>
     <div class="card"><div class="eyebrow">PINS (${p.pins.length}/${PINS.length})</div><div class="pin-row">${PINS.map((x) => pinSVG(x, p.pins.includes(x.id), 56)).join('')}</div></div>
     <div class="card"><div class="eyebrow">UNLOCKED FIGHTERS (${p.fighters.length}/${ROSTER.length})</div><div class="chips">${ROSTER.map((f) => `<span class="chip ${p.fighters.includes(f.id) ? 'on' : 'locked'}">${h(f.name)}</span>`).join('')}</div></div>
-    <div class="card"><div class="eyebrow">RECENT MATCHES</div>${(p.history || []).slice().reverse().map((m) => `<div class="hist ${m.won ? 'w' : 'l'}"><b>${m.won ? 'WIN' : 'LOSS'}</b><span>${m.mode.toUpperCase()} vs ${h(m.vsName || FIGHTERS[m.vs]?.name || m.vs)}${m.tier ? ' (' + AI_TIERS[m.tier].label + ')' : ''}</span><span>combo ${m.combo}</span><span class="muted">${new Date(m.t).toLocaleString()}</span></div>`).join('') || '<span class="muted">No matches yet</span>'}</div>
+    <div class="card"><div class="eyebrow">RECENT MATCHES</div>${(p.history || []).slice().reverse().map((m) => `<div class="hist ${m.won ? 'w' : 'l'}"><b>${m.won ? 'WIN' : m.place && m.players > 2 ? `#${m.place}/${m.players}` : 'LOSS'}</b><span>${m.mode.toUpperCase()} vs ${h(m.vsName || FIGHTERS[m.vs]?.name || m.vs)}${m.tier ? ' (' + AI_TIERS[m.tier].label + ')' : ''}</span><span>combo ${m.combo}</span><span class="muted">${new Date(m.t).toLocaleString()}</span></div>`).join('') || '<span class="muted">No matches yet</span>'}</div>
     <button class="btn ghost" data-signout>SWITCH PROFILE</button>
   </div>`;
   bindBack(app, root);
@@ -676,7 +836,7 @@ function profile(app) {
 function leaderboards(app, params = {}) {
   const root = app.uiRoot;
   const tab = params.tab || 'daily';
-  const tabs = [['daily', 'DAILY'], ['weekly', 'WEEKLY'], ['alltime', 'ALL-TIME'], ['career', 'CAREER'], ['ranked', 'MULTIPLAYER RANK']];
+  const tabs = [['daily', 'DAILY'], ['weekly', 'WEEKLY'], ['alltime', 'ALL-TIME'], ['score', 'BEST MATCH SCORE'], ['career', 'CAREER'], ['ranked', 'MULTIPLAYER RANK']];
   root.innerHTML = `${topbar(app)}
   <div class="page">
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === tab ? 'on' : ''}" data-tab="${k}" data-nav>${l}</button>`).join('')}</div>
@@ -685,7 +845,7 @@ function leaderboards(app, params = {}) {
   bindBack(app, root);
   $$(root, '[data-tab]').forEach((b) => b.onclick = () => app.go('leaderboards', { tab: b.dataset.tab }));
   if (!app.backend.online) return;
-  const unit = { daily: 'pts', weekly: 'pts', alltime: 'pts', career: 'fights cleared', ranked: 'rating' }[tab];
+  const unit = { daily: 'pts', weekly: 'pts', alltime: 'pts', score: 'match pts', career: 'fights cleared', ranked: 'rating' }[tab];
   app.backend.leaderboard(tab).then((rows) => {
     const me = app.profile.username;
     $(root, '.lb').innerHTML = rows.length ? `<table class="lb-t">${rows.map((r, i) => `<tr class="${r.name === me ? 'me' : ''}"><td class="rk">${i + 1}</td><td>${h(r.name)}${tab === 'ranked' ? ` <small>${h(rankName(r.value))}</small>` : ''}</td><td class="muted">${h(r.sub)}</td><td class="val">${r.value} <small>${unit}</small></td></tr>`).join('')}</table>` : '<p class="muted">No entries yet — be the first!</p>';
@@ -717,73 +877,86 @@ function online(app, params = {}) {
     if (!room) {
       root.innerHTML = `${topbar(app)}
       <div class="page online">
-        <div class="card"><h2>ONLINE VERSUS</h2><p class="muted">Server-authoritative 1v1: both players send inputs, the server runs the fight and decides the result and rewards. Ranked rating: <b>${h(p.rank)} · ${p.rating}</b></p>
+        <div class="card"><h2>ONLINE BRAWL</h2><p class="muted">Every match runs on the game server: players only send inputs, and the server decides hits, results and rewards. Rooms take <b>any number of players</b> — everyone in the room fights at once, last one standing wins the round. Ranked rating: <b>${h(p.rank)} · ${p.rating}</b></p>
           <div class="online-actions">
-            <button class="btn primary xl" data-quick data-nav>${queueN >= 0 ? 'SEARCHING… (CANCEL)' : 'QUICK MATCH'}</button>
-            <button class="btn xl" data-create data-nav>CREATE ROOM</button>
+            <button class="btn primary xl" data-brawl data-nav>PUBLIC BRAWL</button>
+            <button class="btn xl" data-create data-nav>CREATE PRIVATE ROOM</button>
+            <button class="btn xl" data-quick data-nav>${queueN >= 0 ? 'SEARCHING… (CANCEL)' : 'RANKED 1v1'}</button>
             <form class="join"><input name="code" placeholder="ROOM CODE" maxlength="5" autocomplete="off"><button class="btn" data-nav>JOIN</button></form>
           </div>
-          <p class="status muted">${queueN >= 0 ? `Waiting for an opponent… (${queueN} in queue)` : 'Create a room and share the code or invite link with a friend.'}</p>
+          <p class="status muted">${queueN >= 0 ? `Waiting for an opponent… (${queueN} in queue)` : 'Public Brawl drops you into the busiest open room. Private rooms: share the code or invite link — friends can join any time, even mid-match (they watch until the next one).'}</p>
         </div>
       </div>`;
       bindBack(app, root, () => { leave(); app.go('menu'); });
       $(root, '[data-quick]').onclick = () => { if (queueN >= 0) { app.net.send({ t: 'cancelQuick' }); } else { app.net.send({ t: 'quick' }); queueN = 0; render(); } };
       $(root, '[data-create]').onclick = () => app.net.send({ t: 'create' });
+      $(root, '[data-brawl]').onclick = () => app.net.send({ t: 'brawl' });
       $(root, '.join').onsubmit = (e) => { e.preventDefault(); app.net.send({ t: 'join', code: e.target.code.value.trim().toUpperCase() }); };
       if (shown !== 'lobby') { shown = 'lobby'; app.r3d.showcase({ fighters: [{ ...myPick, id: myPick.fighter }], menu: true }); }
       return;
     }
-    const me = room.players[slot], them = room.players[1 - slot];
+    const me = room.players[slot];
+    if (!me) return;
+    const others = room.players.filter((_, i) => i !== slot);
     const link = `${location.origin}${location.pathname}?room=${room.code}`;
-    const pcard = (pl, label) => pl ? `<div class="pcard ${pl.ready ? 'ready' : ''}" style="--c:${skinColors(pl.sel.fighter, pl.sel.skin).glow}"><div class="eyebrow">${label}</div><b>${h(pl.name)}</b><span class="muted">${h(pl.rank)} · ${pl.rating}</span><div class="pc-f">${h(FIGHTERS[pl.sel.fighter].name)}</div>${sneakerSVG(skinColors(pl.sel.fighter, pl.sel.skin), FIGHTERS[pl.sel.fighter].sneaker.style, 120)}<div class="pc-s">${pl.ready ? '✔ READY' : pl.connected ? 'choosing…' : 'disconnected'}</div></div>` : `<div class="pcard empty"><div class="eyebrow">${label}</div><b>Waiting for opponent…</b><span class="muted">Share code <b>${room.code}</b></span></div>`;
+    const nReady = room.players.filter((pl) => pl.ready && pl.connected && !pl.host).length;
+    const nConn = room.players.filter((pl) => pl.connected).length;
+    const pcard = (pl, i) => `<div class="pcard ${pl.ready ? 'ready' : ''} ${i === slot ? 'me' : ''}" style="--c:${skinColors(pl.sel.fighter, pl.sel.skin).glow}"><div class="eyebrow">${i === slot ? 'YOU' : ''}${pl.host ? (i === slot ? ' · HOST' : 'HOST') : ''}&nbsp;</div><b>${h(pl.name)}</b><span class="muted">${h(pl.rank)} · ${pl.rating}</span><div class="pc-f">${h(FIGHTERS[pl.sel.fighter].name)}</div>${sneakerSVG(skinColors(pl.sel.fighter, pl.sel.skin), FIGHTERS[pl.sel.fighter].sneaker.style, 96)}<div class="pc-s">${room.state === 'match' ? (pl.playing ? '⚔ FIGHTING' : '👁 WATCHING') : pl.ready ? '✔ READY' : pl.connected ? 'choosing…' : 'disconnected'}</div></div>`;
     root.innerHTML = `${topbar(app)}
     <div class="page room">
-      <div class="room-head card"><div><div class="eyebrow">${room.quick ? 'QUICK MATCH' : 'ROOM CODE'}</div><div class="room-code">${room.code}</div></div>
+      <div class="room-head card"><div><div class="eyebrow">${room.quick ? 'RANKED 1v1' : room.public ? 'PUBLIC BRAWL ROOM' : 'PRIVATE ROOM'} · ${room.players.length} PLAYER${room.players.length === 1 ? '' : 'S'}${room.quick ? '' : ' · NO LIMIT'}</div><div class="room-code">${room.code}</div></div>
         <div class="room-share">${room.quick ? '' : `<button class="btn" data-copy data-nav>COPY INVITE LINK</button>${navigator.share ? '<button class="btn" data-share>SHARE</button>' : ''}`}<button class="btn ghost" data-leave data-nav>LEAVE ROOM</button></div></div>
-      <div class="room-players">${pcard(room.players[0], slot === 0 ? 'YOU (HOST)' : 'HOST')}<div class="vs-v small">VS</div>${pcard(room.players[1], slot === 1 ? 'YOU' : 'GUEST')}</div>
+      <div class="room-players grid">${room.players.map(pcard).join('')}${others.length ? '' : `<div class="pcard empty"><b>Waiting for players…</b><span class="muted">Share code <b>${room.code}</b></span></div>`}</div>
       <div class="card room-pick">
         <div class="eyebrow">YOUR FIGHTER</div>
-        <div class="roster mini">${ROSTER.map((f) => `<button class="tile ${me.sel.fighter === f.id ? 'sel' : ''} ${p.fighters.includes(f.id) ? '' : 'locked'}" data-f="${f.id}" style="--c:${skinColors(f.id, selSkin(p, f.id)).upper};--g:${skinColors(f.id, 'og').glow}"><span class="tile-badge">${h(initials(f.name))}</span><span class="tile-name">${h(f.name)}</span></button>`).join('')}</div>
-        <div class="chips">${FIGHTERS[me.sel.fighter].sneaker.colorways.map((cw) => `<button class="chip ${me.sel.skin === cw.id ? 'on' : ''} ${owns(p, me.sel.fighter, cw.id) ? '' : 'locked'}" data-skin="${cw.id}"><i style="background:linear-gradient(135deg,${cw.upper} 50%,${cw.accent} 50%)"></i>${h(cw.name)}</button>`).join('')}</div>
-        <div class="eyebrow">ARENA ${slot === 0 ? '(you pick)' : '(host picks)'}</div>
-        <div class="chips">${Object.keys(ARENAS).map((a) => `<button class="chip ${room.arena === a ? 'on' : ''}" data-arena="${a}" ${slot === 0 ? '' : 'disabled'}>${h(ARENAS[a].name)}</button>`).join('')}</div>
-        <button class="btn primary xl" data-ready data-nav ${them ? '' : 'disabled'}>${me.ready ? 'CANCEL READY' : 'READY ▶'}</button>
-        <p class="muted small">Opponent sees your fighter and sneakers live. The match starts when both players are ready.</p>
+        <div class="roster mini">${ROSTER.map((f) => `<button class="tile ${me.sel.fighter === f.id ? 'sel' : ''}" data-f="${f.id}" style="--c:${skinColors(f.id, selSkin(p, f.id)).upper};--g:${skinColors(f.id, 'og').glow}"><span class="tile-badge">${h(initials(f.name))}</span><span class="tile-name">${h(f.name)}</span></button>`).join('')}</div>
+        <div class="chips">${FIGHTERS[me.sel.fighter].sneaker.colorways.map((cw) => `<button class="chip ${me.sel.skin === cw.id ? 'on' : ''}" data-skin="${cw.id}"><i style="background:linear-gradient(135deg,${cw.upper} 50%,${cw.accent} 50%)"></i>${h(cw.name)}</button>`).join('')}</div>
+        <div class="mv pwr" style="--c:${POWERS[me.sel.fighter].color}"><kbd>POWER</kbd><b>${h(POWERS[me.sel.fighter].name)}</b><span>${h(POWERS[me.sel.fighter].desc)}</span></div>
+        <div class="eyebrow">ARENA ${me.host ? '(you pick)' : '(host picks)'}</div>
+        <div class="chips">${Object.keys(ARENAS).map((a) => `<button class="chip ${room.arena === a ? 'on' : ''}" data-arena="${a}" ${me.host ? '' : 'disabled'}>${h(ARENAS[a].name)}</button>`).join('')}</div>
+        ${room.state === 'match' ? '<p class="gold">A match is in progress — you will be in the next one.</p>'
+          : room.quick ? `<button class="btn primary xl" data-ready data-nav>${me.ready ? 'CANCEL READY' : 'READY ▶'}</button>`
+          : me.host ? `<button class="btn primary xl" data-start data-nav ${nConn >= 2 ? '' : 'disabled'}>START MATCH · ${nConn} PLAYER${nConn === 1 ? "" : "S"} ▶</button>`
+          : `<button class="btn primary xl" data-ready data-nav>${me.ready ? 'CANCEL READY' : 'I\'M READY ✔'}</button>`}
+        <p class="muted small">${room.quick ? 'The match starts when both players are ready.' : me.host ? `${nReady}/${nConn - 1 || 0} others ready. Wait for everyone who opened your invite link, then press START — everyone in the room fights at once.` : 'The host starts the match when everyone has joined. Everyone in the room fights at once.'}</p>
       </div>
     </div>`;
     bindBack(app, root, () => { leave(); app.go('menu'); });
-    const c = $(root, '[data-copy]'); if (c) c.onclick = () => { navigator.clipboard.writeText(link).then(() => app.toast('Invite link copied')); };
-    const sh = $(root, '[data-share]'); if (sh) sh.onclick = () => navigator.share({ title: 'Sole Fighters', text: `Fight me in SOLE FIGHTERS — room ${room.code}`, url: link }).catch(() => {});
+    const c = $(root, '[data-copy]'); if (c) c.onclick = () => copyText(link).then(() => app.toast('Invite link copied'), () => app.toast(`Invite link: ${h(link)}`));
+    const sh = $(root, '[data-share]'); if (sh) sh.onclick = () => navigator.share({ title: 'Sole Fighters', text: `Join my SOLE FIGHTERS brawl — room ${room.code}`, url: link }).catch(() => {});
     $(root, '[data-leave]').onclick = () => { app.net.send({ t: 'leave' }); room = null; render(); };
-    $$(root, '[data-f]').forEach((b) => b.onclick = () => {
-      const fid = b.dataset.f;
-      if (!p.fighters.includes(fid)) { sfx('deny'); app.toast('Locked: ' + unlockText(FIGHTERS[fid])); return; }
-      myPick = fighterSel(app, fid); sfx('click');
-      app.net.send({ t: 'select', ...myPick });
-    });
-    $$(root, '[data-skin]').forEach((b) => b.onclick = () => { if (!owns(p, me.sel.fighter, b.dataset.skin)) { sfx('deny'); return; } myPick = { ...myPick, fighter: me.sel.fighter, skin: b.dataset.skin }; app.net.send({ t: 'select', ...myPick }); });
+    $$(root, '[data-f]').forEach((b) => b.onclick = () => { myPick = fighterSel(app, b.dataset.f); sfx('click'); app.net.send({ t: 'select', ...myPick }); });
+    $$(root, '[data-skin]').forEach((b) => b.onclick = () => { myPick = { ...fighterSel(app, me.sel.fighter), skin: b.dataset.skin }; sfx('click'); app.net.send({ t: 'select', ...myPick }); });
     $$(root, '[data-arena]').forEach((b) => b.onclick = () => app.net.send({ t: 'arena', arena: b.dataset.arena }));
-    $(root, '[data-ready]').onclick = () => { sfx('click'); app.net.send({ t: 'ready', v: !me.ready }); };
-    const key = me.sel.fighter + me.sel.skin + (them ? them.sel.fighter + them.sel.skin : '');
-    if (shown !== key) { shown = key; app.r3d.showcase({ fighters: them ? [{ id: me.sel.fighter, skin: me.sel.skin, outfit: me.sel.outfit }, { id: them.sel.fighter, skin: them.sel.skin, outfit: them.sel.outfit }] : [{ id: me.sel.fighter, skin: me.sel.skin, outfit: me.sel.outfit }], vs: !!them, sneaker: them ? null : { colors: skinColors(me.sel.fighter, me.sel.skin), style: FIGHTERS[me.sel.fighter].sneaker.style } }); }
+    const rb = $(root, '[data-ready]'); if (rb) rb.onclick = () => { sfx('click'); app.net.send({ t: 'ready', v: !me.ready }); };
+    const sb = $(root, '[data-start]'); if (sb) sb.onclick = () => { sfx('bell'); app.net.send({ t: 'start' }); };
+    // the cards already show every player's fighter + sneaker: keep the 3D backdrop calm (arena only)
+    const key = 'arena:' + room.arena;
+    if (shown !== key) { shown = key; app.r3d.showcase({ arena: room.arena, orbit: 0.06 }); }
   }
   function leave() { if (app.net) { app.net.send({ t: 'leave' }); app.net.send({ t: 'cancelQuick' }); } }
   function bind(net) {
     net.on('room', (m) => { room = m; slot = m.slot; queueN = -1; app.lastRoom = m; if (app.screen === screenObj) render(); });
     net.on('queue', (m) => { queueN = m.n; if (!room && app.screen === screenObj) render(); });
-    net.on('error', (m) => { sfx('deny'); app.toast(h(m.msg), 'err'); });
+    net.on('error', (m) => {
+      sfx('deny'); app.toast(h(m.msg), 'err');
+      if (/room not found/i.test(m.msg) && room) { room = null; app.lastRoom = null; if (app.screen === screenObj) render(); }
+    });
     net.on('left', () => { room = null; app.lastRoom = null; if (app.screen === screenObj) render(); });
     net.on('start', (m) => {
+      app.pendingEnd = null;
       const cfg = m.cfg;
       const names = m.names;
+      const players = cfg.players || [cfg.p1, cfg.p2];
+      const labels = players.map((_, i) => (i === m.slot ? 'YOU' : `P${i + 1}`));
       const go = () => app.go('match', {
-        mode: 'online', cfg, names, labels: [m.slot === 0 ? 'YOU' : 'P1', m.slot === 1 ? 'YOU' : 'P2'], net, slot: m.slot, online: true, arenaSkin: null,
-        onEnd: (res) => app.go('results', { mode: 'online', res: { stats: res.stats }, result: res.result, winner: res.winner, forfeit: res.forfeit, slot: m.slot, leaveRoom: leave }),
+        mode: 'online', cfg, names, labels, net, slot: m.slot, online: true, arenaSkin: null,
+        onEnd: (res) => app.go('results', { mode: 'online', res: { stats: res.stats, standings: res.standings }, result: res.result, winner: res.winner, forfeit: res.forfeit, slot: m.slot, leaveRoom: leave }),
         onQuit: () => { leave(); app.go('menu'); },
       });
-      if (m.resume) go(); else app.go('vs', { fighters: [cfg.p1, cfg.p2], names, arena: cfg.arena, sub: 'ONLINE · BEST OF 3', wait: 2600, then: go });
+      if (m.resume) go(); else app.go('vs', { fighters: players, names, you: m.slot, arena: cfg.arena, sub: players.length > 2 ? 'ONLINE BRAWL · 3 ROUNDS MAX' : 'ONLINE · BEST OF 3', wait: 2600, then: go });
     });
-    net.on('end', (m) => { if (app.session && app.session.mode === 'online') app.session.finishOnline(m); });
+    net.on('end', (m) => { if (app.session && app.session.mode === 'online') app.session.finishOnline(m); else app.pendingEnd = m; });
     net.on('closed', () => { if (app.screen === screenObj) app.toast('Connection lost — reconnecting…', 'err'); });
     net.on('welcome', (m) => { app.backend.profile = m.profile; });
   }
@@ -826,29 +999,33 @@ function settings(app) {
 function howto(app) {
   const root = app.uiRoot;
   const k = (arr) => arr.map((c) => `<kbd>${h(c.replace('Key', '').replace('Numpad', 'Num').replace('ShiftLeft', 'L-Shift').replace('ShiftRight', 'R-Shift'))}</kbd>`).join(' / ');
-  const rows = [['Move ◀ ▶ (hold back = block)', 'LEFT', 'RIGHT'], ['Jump', 'UP'], ['Crouch (crouch + back = low block)', 'DOWN'], ['Light punch (LP)', 'LP'], ['Heavy punch (HP)', 'HP'], ['Light kick (LK)', 'LK'], ['Heavy kick (HK)', 'HK'], ['Special (+ → / ← for variants)', 'SP'], ['Block / parry (tap just before a hit)', 'BL'], ['Ultimate (full Sole Meter)', 'ULT'], ['Sidestep into screen', 'SSU'], ['Sidestep toward camera', 'SSD'], ['Dodge (invincible backdash)', 'DODGE']];
+  const rows = [['Move ◀ ▶ (hold back = block)', 'LEFT', 'RIGHT'], ['Jump', 'UP'], ['Crouch (crouch + back = low block)', 'DOWN'], ['PUNCH — mash for a combo', 'PUNCH'], ['KICK — mash for a combo', 'KICK'], ['SPECIAL (+ → / ← for variants) · ULTIMATE when the meter is full', 'SP'], ['POWER — hold to charge + heal, tap when full', 'CHARGE'], ['DODGE (invincible backstep)', 'DODGE']];
   root.innerHTML = `${topbar(app)}
   <div class="page howto">
     <div class="card"><h2>CONTROLS</h2>
       <table><tr><th>Action</th><th>Player 1</th><th>Player 2 (local)</th></tr>
-      ${rows.map(([l, a, b]) => `<tr><td>${l}</td><td>${k([...(KEYMAPS.p1[a] || []), ...(a !== b ? (KEYMAPS.p1[b] || []) : [])])}${a === 'LEFT' ? ' (arrows also work in 1P)' : ''}</td><td>${k([...(KEYMAPS.p2[a] || []), ...(a !== b ? (KEYMAPS.p2[b] || []) : [])])}</td></tr>`).join('')}
-      <tr><td>Throw</td><td><kbd>U</kbd>+<kbd>J</kbd></td><td><kbd>Num4</kbd>+<kbd>Num1</kbd></td></tr>
+      ${rows.map(([l, a, b]) => `<tr><td>${l}</td><td>${k([...(KEYMAPS.p1[a] || []), ...(a !== b ? (KEYMAPS.p1[b] || []) : [])])}${{ LEFT: ' or arrows (1 player)', PUNCH: ' or Z', KICK: ' or X', SP: ' or C', CHARGE: ' or V' }[a] || ''}</td><td>${k([...(KEYMAPS.p2[a] || []), ...(a !== b ? (KEYMAPS.p2[b] || []) : [])])}</td></tr>`).join('')}
+      <tr><td>Throw</td><td><kbd>J</kbd>+<kbd>K</kbd></td><td><kbd>Num1</kbd>+<kbd>Num2</kbd></td></tr>
       <tr><td>Pause</td><td colspan="2"><kbd>Esc</kbd></td></tr></table>
-      <p class="muted">Gamepad: D-pad/stick move · X LP · Y HP · A LK · B HK · RB special · LB block · RT ultimate · LT dodge · right stick ▲▼ sidestep. Touch: on-screen stick and buttons appear automatically on phones and tablets.</p>
+      <p class="muted">Only 5 buttons. Gamepad: stick move · X punch · A kick · B special · Y power · bumpers dodge · triggers block/parry. Touch: on-screen stick + PUNCH, KICK, SPECIAL, POWER and DODGE buttons appear automatically on phones and tablets.</p>
     </div>
     <div class="card"><h2>FIGHTING BASICS</h2><ul class="tips">
       <li><b>High / mid / low:</b> highs whiff on crouching fighters, lows must be blocked crouching, mids and overheads (jump attacks, Heel Drop) must be blocked standing.</li>
-      <li><b>Combos:</b> chain LP → LP → HP for your signature string, or LK → HK. Hit a launcher (↓+HP) then juggle. Damage scales down the longer a combo runs.</li>
+      <li><b>Combos are automatic:</b> keep pressing PUNCH (or KICK) and your fighter strings the hits together. ↓ + PUNCH launches — follow up while they are in the air.</li>
       <li><b>Counter hits:</b> hitting an opponent during their attack startup deals 20% more damage and extra stun.</li>
-      <li><b>Parry:</b> tap BLOCK right before an attack lands to cancel it and leave the attacker open.</li>
-      <li><b>Sidestep:</b> most attacks are linear — step around them and punish. Tracking moves and spins still hit.</li>
-      <li><b>Throws</b> beat blocking. Press LP or LK the moment you're grabbed to escape (command grabs can't be escaped).</li>
-      <li><b>Specials</b> have cooldowns (shown under your health bar). Your <b>Sole Meter</b> fills as you deal and take damage — full meter unlocks your <b>Ultimate</b>.</li>
+      <li><b>Blocking:</b> just hold away from your opponent. Crouch while holding back to block low sweeps.</li>
+      <li><b>Throws</b> (PUNCH + KICK) beat blocking. Press PUNCH or KICK the moment you're grabbed to escape.</li>
+      <li><b>Specials</b> have cooldowns (shown under your health bar). Your <b>Sole Meter</b> fills as you deal and take damage — when it is full, SPECIAL fires your <b>Ultimate</b>.</li>
       <li><b>Stun:</b> taking heavy damage quickly makes you dizzy — mash buttons to recover faster.</li>
+      <li><b>Rounds:</b> 2 minutes each, best of 3, never more than ${MAX_ROUNDS} rounds. Time out = most health wins the round. Ties are settled by match points.</li>
+      <li><b>Power:</b> hold CHARGE to fill your power bar and regain a little health (up to 30% per round) — you can't block while charging. When it's full, tap CHARGE to unleash your fighter's own power: a shockwave plus a timed boost.</li>
+      <li><b>Loot drops</b> fall at random times. Walk over one to grab its ability: Speed Laces, Golden Soles (+damage), Lace Shield, Fresh Insole (heal), Hype Drop (meter + power) or Shock Stomp.</li>
+      <li><b>Brawls:</b> in rooms with 3+ players everyone fights at once. You lock on to the nearest rival; get knocked out and you watch the rest of the round. Last one standing takes it.</li>
+      <li><b>Points:</b> damage, knockouts, round wins, parries, counters, loot and powers all score points — they feed the leaderboards.</li>
       <li><b>Bots get smarter, not just tougher:</b> higher tiers react faster, block, sidestep, punish, parry and learn your habits.</li>
     </ul></div>
   </div>`;
   bindBack(app, root);
 }
 
-export const screens = { splash, register, menu, career, select, arenaSelect, vs, match: matchScreen, results, collection, shop, profile, leaderboards, online, settings, howto };
+export const screens = { splash, register, menu, career, select, arenaSelect, vs, brawlSetup, garage, match: matchScreen, results, collection, shop, profile, leaderboards, online, settings, howto };

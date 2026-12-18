@@ -7,6 +7,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { FIGHTERS, movesFor } from '../../shared/fighters.js';
 import { EFFECTS } from '../../shared/progression.js';
+import { LOOT, POWERS } from '../../shared/powers.js';
 import { buildFighter, buildSneaker, skinColors } from './models.js';
 import { targetPose, lerpPose, JOINTS } from './anim.js';
 import { buildArena, ARENAS } from './arena.js';
@@ -18,7 +19,7 @@ const VFX_COLOR = { fire: '#ff5a1f', wind: '#bdf6ff', lightning: '#3ef0ff', gold
 class FighterView {
   constructor(scene, f) {
     this.def = FIGHTERS[f.id];
-    this.model = buildFighter(f.id, { skin: f.skin, outfit: f.outfit, boss: f.boss });
+    this.model = buildFighter(f.id, { skin: f.skin, outfit: f.outfit, boss: f.boss, custom: f.custom });
     this.slot = f.slot;
     this.victory = f.victory;
     const eff = f.effect && EFFECTS.find((e) => e.id === f.effect);
@@ -128,6 +129,11 @@ export class Renderer3D {
   clearWorld() {
     for (const v of this.views) v.dispose(this.scene);
     this.views = [];
+    for (const o of this.matchObjs || []) this.scene.remove(o);
+    this.matchObjs = [];
+    for (const o of (this.loots || new Map()).values()) this.scene.remove(o);
+    this.loots = new Map();
+    this.markers = [];
     if (this.arena) { this.arena.dispose(); this.arena = null; }
     if (this.stage) { this.scene.remove(this.stage); this.stage = null; }
     for (const p of this.projs.values()) this.scene.remove(p.mesh);
@@ -141,6 +147,7 @@ export class Renderer3D {
   showcase({ fighters = [], sneaker = null, arena = null, arenaSkin = null, orbit = 0.15, vs = false, menu = false } = {}) {
     this.clearWorld();
     this.mode = 'showcase';
+    this.camera.fov = this.portrait ? 58 : 40; this.camera.updateProjectionMatrix();
     this.show = { fighters, sneaker, orbit, vs, menu };
     if (arena) {
       this.arena = buildArena(this.scene, arena, arenaSkin);
@@ -166,10 +173,12 @@ export class Renderer3D {
     }
     const n = fighters.length;
     fighters.forEach((f, i) => {
-      const fx = vs ? (i === 0 ? 1 : -1) : 0;
-      const view = new FighterView(this.scene, { slot: i, id: f.id, skin: f.skin, outfit: f.outfit, boss: f.boss, effect: f.effect, victory: f.victory, fx: 0, fz: 1 });
-      const x = n === 1 ? (sneaker ? -0.15 : 0) : (i === 0 ? -1.3 : 1.3);
-      view.home = { x, z: 0, fx: n === 1 ? 0.25 : (i === 0 ? 0.55 : -0.55), fz: 1 };
+      const view = new FighterView(this.scene, { slot: i, id: f.id, skin: f.skin, outfit: f.outfit, boss: f.boss, effect: f.effect, victory: f.victory, custom: f.custom, fx: 0, fz: 1 });
+      let x = n === 1 ? (sneaker ? -0.15 : 0) : (i === 0 ? -1.3 : 1.3);
+      let z = 0;
+      let fx = n === 1 ? 0.25 : (i === 0 ? 0.55 : -0.55);
+      if (n > 2) { const k = i - (n - 1) / 2; x = k * 1.15; z = -Math.abs(k) * 0.45; fx = -k * 0.25; }
+      view.home = { x, z, fx, fz: 1 };
       view.introStart = this.time;
       view.anim = f.anim || 'idle';
       this.views.push(view);
@@ -187,16 +196,63 @@ export class Renderer3D {
   }
 
   // ---------- match ----------
-  setupMatch({ arena, arenaSkin, fighters }) {
+  setupMatch({ arena, arenaSkin, fighters, you = -1 }) {
     this.clearWorld();
     this.mode = 'match';
     this.arena = buildArena(this.scene, arena, arenaSkin);
     this.views = fighters.map((f) => new FighterView(this.scene, f));
     this.cineT = 0;
     this.koT = 0;
-    this.lastHitLevel = ['mid', 'mid'];
+    this.lastHitLevel = fighters.map(() => 'mid');
     this.camPos.set(0, 2.2, 9);
     this.camLook.set(0, 1, 0);
+    this.you = you;
+    this.loots = new Map();
+    // ground ring under each fighter: gold for you, team colour (sneaker glow) for everyone else in brawls
+    this.markers = this.views.map((v, i) => {
+      if (fighters.length <= 2 && i !== you) return null;
+      const col = i === you ? '#ffd24a' : v.model.colors.glow;
+      const m = new THREE.Mesh(new THREE.RingGeometry(0.42, i === you ? 0.52 : 0.47, 40), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: i === you ? 0.85 : 0.45, toneMapped: false, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2;
+      m.renderOrder = 2;
+      this.scene.add(m);
+      this.matchObjs.push(m);
+      return m;
+    });
+    this.auras = this.views.map(() => null);
+  }
+
+  // world -> screen pixels (for name tags); null when behind the camera
+  project(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    if (v.z > 1) return null;
+    return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
+  }
+  headPos(i) {
+    const v = this.views[i];
+    if (!v) return null;
+    const p = new THREE.Vector3();
+    v.model.J.head.getWorldPosition(p);
+    return p;
+  }
+
+  lootMesh(it) {
+    const L = LOOT[it.k];
+    const g = new THREE.Group();
+    const col = new THREE.Color(L.color);
+    const sn = buildSneaker({ upper: L.color, accent: '#111111', sole: '#f2f2f2', lace: '#ffffff', glow: L.color }, 'low', 0.9);
+    sn.position.y = 0.55;
+    g.add(sn);
+    const box = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), new THREE.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: 0.55, toneMapped: false }));
+    box.position.y = 0.6; g.add(box);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 3.2, 20, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.12, toneMapped: false, side: THREE.DoubleSide, depthWrite: false }));
+    beam.position.y = 1.6; g.add(beam);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.5, 32), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, toneMapped: false, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
+    const light = new THREE.PointLight(col, 3, 4); light.position.y = 0.8; g.add(light);
+    g.userData = { sn, box, ring, col: L.color };
+    this.scene.add(g);
+    return g;
   }
 
   // Handle simulation events for visual effects.
@@ -275,6 +331,55 @@ export class Renderer3D {
           this.koT = 0.001;
           this.shake.add(0.3);
           break;
+        case 'burst': {
+          const c = e.color || '#ffffff';
+          this.rings.spawn(e.x, 0.05, e.z, { color: c, size: e.r * 2, life: 0.55 });
+          this.rings.spawn(e.x, 0.9, e.z, { color: c, size: e.r * 1.6, life: 0.4 });
+          this.particles.emit(e.x, 0.3, e.z, { n: 70, color: c, speed: e.r * 2.4, size: 0.2, life: 0.6, up: 1.5, grav: 3 });
+          this.shake.add(0.22);
+          break;
+        }
+        case 'power': {
+          const v = this.views[e.who];
+          if (!v) break;
+          const p = v.model.root.position;
+          for (let i = 0; i < 3; i++) this.rings.spawn(p.x, 0.05 + i * 0.6, p.z, { color: e.color, size: 1.6 + i * 0.5, life: 0.7 });
+          this.particles.emit(p.x, 1, p.z, { n: 80, color: e.color, speed: 3, size: 0.18, life: 0.8, up: 3 });
+          break;
+        }
+        case 'powerReady': {
+          const v = this.views[e.who];
+          if (!v) break;
+          const p = v.model.root.position;
+          this.rings.spawn(p.x, 0.05, p.z, { color: POWERS[v.def.id].color, size: 1.4, life: 0.5 });
+          break;
+        }
+        case 'loot': {
+          const c = LOOT[e.k].color;
+          this.particles.emit(e.x, 0.6, e.z, { n: 50, color: c, speed: 3, size: 0.16, life: 0.7, up: 2.5 });
+          this.rings.spawn(e.x, 0.05, e.z, { color: c, size: 2.2, life: 0.5 });
+          break;
+        }
+        case 'lootDrop': {
+          const c = LOOT[e.k].color;
+          this.particles.emit(e.x, 3, e.z, { n: 30, color: c, speed: 1.5, size: 0.14, life: 1, grav: 4 });
+          break;
+        }
+        case 'shieldBreak': {
+          const v = this.views[e.who];
+          if (!v) break;
+          const p = v.model.root.position;
+          this.particles.emit(p.x, 1, p.z, { n: 40, color: '#7cf29a', speed: 4, size: 0.16, life: 0.5 });
+          break;
+        }
+        case 'elim': {
+          const v = this.views[e.who];
+          if (!v) break;
+          const p = v.model.root.position;
+          this.particles.emit(p.x, 1, p.z, { n: 60, color: v.trailColor, speed: 4, size: 0.2, life: 0.8, up: 2 });
+          this.shake.add(0.2);
+          break;
+        }
       }
     }
   }
@@ -301,9 +406,10 @@ export class Renderer3D {
     this.camRim.position.set(l.x + back.x * 6 - side.x * 3, l.y + 5, l.z + back.z * 6 - side.z * 3);
     this.camRim.target.position.copy(l);
     const key = this.arena && this.arena.key;
-    if (key && this.mode === 'match' && this.views.length === 2) {
-      const a = this.views[0].model.root.position, b = this.views[1].model.root.position;
-      const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+    if (key && this.mode === 'match' && this.views.length >= 2) {
+      let mx = 0, mz = 0;
+      for (const v of this.views) { mx += v.model.root.position.x; mz += v.model.root.position.z; }
+      mx /= this.views.length; mz /= this.views.length;
       key.position.set(mx + key.userData.off.x, key.userData.off.y, mz + key.userData.off.z);
       key.target.position.set(mx, 0, mz);
     }
@@ -325,7 +431,7 @@ export class Renderer3D {
     if (this.showSneaker) this.showSneaker.rotation.y = t * 0.7;
     const ang = t * s.orbit;
     let target, look;
-    if (s.vs) { target = new THREE.Vector3(Math.sin(ang) * 1.2, 1.5, 5.5); look = new THREE.Vector3(0, 1.1, 0); }
+    if (s.vs) { const wide = this.views.length > 2 ? 1 + (this.views.length - 2) * 0.28 : 1; target = new THREE.Vector3(Math.sin(ang) * 1.2, 1.5, 5.5 * wide); look = new THREE.Vector3(0, 1.1, 0); }
     else if (s.menu) { target = new THREE.Vector3(Math.sin(ang) * 3.5, 1.6, 4.6 + Math.cos(ang) * 0.6); look = new THREE.Vector3(0.6, 1.0, 0); }
     else if (this.arena && !this.views.length) { target = new THREE.Vector3(Math.sin(ang) * 10, 3.5, Math.cos(ang) * 10); look = new THREE.Vector3(0, 1.2, 0); }
     else { target = new THREE.Vector3(this.showSneaker ? 0.38 : 0, 1.35, this.portrait ? 6.8 : 5.3); look = new THREE.Vector3(this.showSneaker ? 0.38 : 0, 1.0, 0); }
@@ -337,7 +443,6 @@ export class Renderer3D {
   }
 
   frameMatch(dt, t, s) {
-    const [A, B] = s.f;
     // fighters
     s.f.forEach((f, i) => {
       const v = this.views[i];
@@ -374,6 +479,29 @@ export class Renderer3D {
       const p = v.model.root.position;
       if (f.phase2 && Math.random() < 0.6) this.particles.emit(p.x + (Math.random() - 0.5) * 0.6, Math.random() * 1.8, p.z + (Math.random() - 0.5) * 0.6, { n: 1, color: '#ff4d2e', speed: 0.3, size: 0.14, life: 0.7, up: 1.2 });
       if (f.meter >= 100 && Math.random() < 0.25) this.particles.emit(p.x + (Math.random() - 0.5) * 0.5, 0.1, p.z + (Math.random() - 0.5) * 0.5, { n: 1, color: v.trailColor, speed: 0.2, size: 0.1, life: 0.8, up: 1.4 });
+      // charging: energy rising around the body; full power: a steady glow at the feet
+      const pc = POWERS[f.id].color;
+      if (f.st === 'charge') {
+        for (let k = 0; k < 3; k++) { const a = Math.random() * Math.PI * 2, r = 0.5 + Math.random() * 0.3; this.particles.emit(p.x + Math.cos(a) * r, 0.05, p.z + Math.sin(a) * r, { n: 1, color: pc, speed: 0.1, size: 0.12, life: 0.7, up: 2.6 }); }
+        if (Math.random() < 0.08) this.rings.spawn(p.x, 0.04, p.z, { color: pc, size: 1.2, life: 0.4 });
+      } else if (f.power >= 100 && !f.out && Math.random() < 0.35) {
+        const a = Math.random() * Math.PI * 2;
+        this.particles.emit(p.x + Math.cos(a) * 0.45, 0.05, p.z + Math.sin(a) * 0.45, { n: 1, color: pc, speed: 0.1, size: 0.09, life: 0.6, up: 1.2 });
+      }
+      // active power / loot buffs
+      if (f.pw && f.pw.t > 0 && Math.random() < 0.5) this.particles.emit(p.x + (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 1.5, p.z + (Math.random() - 0.5) * 0.6, { n: 1, color: pc, speed: 0.3, size: 0.1, life: 0.5, up: 0.8 });
+      if (f.lb && f.lb.t > 0 && Math.random() < 0.4) this.particles.emit(p.x + (Math.random() - 0.5) * 0.7, 0.2 + Math.random() * 1.6, p.z + (Math.random() - 0.5) * 0.7, { n: 1, color: LOOT[f.lb.k].color, speed: 0.2, size: 0.09, life: 0.5, up: 0.6 });
+      // shield bubble
+      let aura = this.auras && this.auras[i];
+      const wantShield = f.lb && f.lb.k === 'shield' && f.lb.t > 0 && f.shield > 0;
+      if (wantShield && !aura) {
+        aura = new THREE.Mesh(new THREE.SphereGeometry(0.85, 24, 16), new THREE.MeshBasicMaterial({ color: '#7cf29a', transparent: true, opacity: 0.16, toneMapped: false, depthWrite: false }));
+        aura.scale.y = 1.25;
+        this.scene.add(aura); this.matchObjs.push(aura); this.auras[i] = aura;
+      }
+      if (aura) { aura.visible = wantShield; aura.position.set(p.x, 1.0 + f.y, p.z); aura.material.opacity = 0.1 + 0.06 * Math.sin(t * 8); }
+      const mk = this.markers && this.markers[i];
+      if (mk) { mk.position.set(p.x, 0.025, p.z); mk.visible = !f.out; }
       if (f.st === 'attack') {
         const m = movesFor(f.id)[f.mv];
         if (m && m.counter && f.mf >= m.counter[0] && f.mf <= m.counter[1] && Math.random() < 0.6) this.particles.emit(p.x, 1.2, p.z, { n: 2, color: '#a066ff', speed: 1.2, size: 0.12, life: 0.3 });
@@ -414,14 +542,41 @@ export class Renderer3D {
     }
     for (const [id, o] of this.projs) if (!seen.has(id)) { this.particles.emit(o.mesh.position.x, o.mesh.position.y, o.mesh.position.z, { n: 20, color: o.col, speed: 4, size: 0.18, life: 0.4 }); this.scene.remove(o.mesh); this.projs.delete(id); }
 
-    // camera
-    const mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2;
-    const sep = Math.hypot(A.x - B.x, A.z - B.z);
+    // loot drops
+    const lseen = new Set();
+    for (const it of s.loot || []) {
+      lseen.add(it.id);
+      let o = this.loots.get(it.id);
+      if (!o) { o = this.lootMesh(it); this.loots.set(it.id, o); }
+      o.position.set(it.x, Math.sin(t * 3 + it.id) * 0.06, it.z);
+      o.userData.sn.rotation.y = t * 2;
+      o.userData.box.rotation.y = -t * 1.3; o.userData.box.rotation.x = t * 0.7;
+      o.visible = it.t > 120 || Math.floor(t * 8) % 2 === 0; // blink before it disappears
+      if (Math.random() < 0.15) this.particles.emit(it.x + (Math.random() - 0.5) * 0.5, 0.1, it.z + (Math.random() - 0.5) * 0.5, { n: 1, color: o.userData.col, speed: 0.1, size: 0.08, life: 0.8, up: 1.5 });
+    }
+    for (const [id, o] of this.loots) if (!lseen.has(id)) { this.scene.remove(o); this.loots.delete(id); }
+
+    // camera: frame every fighter still standing
+    const live = s.f.filter((f) => !f.out);
+    const cam = live.length ? live : s.f;
+    let maxY = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (const f of cam) { x0 = Math.min(x0, f.x); x1 = Math.max(x1, f.x); z0 = Math.min(z0, f.z); z1 = Math.max(z1, f.z); maxY = Math.max(maxY, f.y); }
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2; // centre of the group, so everyone fits
+    let sep = 0;
+    for (let i = 0; i < cam.length; i++) for (let j = i + 1; j < cam.length; j++) sep = Math.max(sep, Math.hypot(cam[i].x - cam[j].x, cam[i].z - cam[j].z));
     const n = s.camN;
-    let dist = Math.min(10, Math.max(this.portrait ? 6 : 4.8, 3.1 + sep * 1.0));
+    const many = cam.length > 2;
+    let dist = Math.min(many ? 15 : 10, Math.max(this.portrait ? 6 : 4.8, 3.1 + sep * (many ? 1.15 : 1.0)));
     if (this.portrait) dist *= 1.25;
-    let target = new THREE.Vector3(mx + n.x * dist, 1.45 + sep * 0.07 + Math.max(A.y, B.y) * 0.4, mz + n.z * dist);
-    let look = new THREE.Vector3(mx, 1.0 + Math.max(A.y, B.y) * 0.4, mz);
+    // stay inside the arena walls: trade lost distance for height (a steeper, top-down view)
+    let lift = 0;
+    const CR = 11.8, mn = mx * n.x + mz * n.z;
+    const dmax = -mn + Math.sqrt(Math.max(0, mn * mn - (mx * mx + mz * mz) + CR * CR));
+    if (dist > dmax) { lift = (dist - dmax) * 0.5; dist = Math.max(2.5, dmax); }
+    const wantFov = (this.portrait ? 58 : 40) + (many ? Math.min(14, sep * 1.2) : 0);
+    if (Math.abs(this.camera.fov - wantFov) > 0.05) { this.camera.fov += (wantFov - this.camera.fov) * Math.min(1, dt * 2); this.camera.updateProjectionMatrix(); }
+    let target = new THREE.Vector3(mx + n.x * dist, 1.45 + lift + sep * (many ? 0.16 : 0.07) + maxY * 0.4, mz + n.z * dist);
+    let look = new THREE.Vector3(mx, 1.0 + maxY * 0.4, mz);
     let rate = 5;
     const cineActive = (s.freeze > 0 || s.cine) && this.cineWho !== undefined;
     if (cineActive) {
@@ -434,11 +589,13 @@ export class Renderer3D {
       rate = 7;
     } else if (s.phase === 'intro') {
       const k = s.pf / 170;
-      const who = k < 0.5 ? A : B;
-      const ang = Math.atan2(who.fx, who.fz) + (k < 0.5 ? -0.3 : 0.3);
+      const cnt = Math.min(s.f.length, 4);
+      const wi = Math.min(cnt - 1, Math.floor(k * cnt));
+      const who = s.f[wi];
+      const ang = Math.atan2(who.fx, who.fz) + (wi % 2 ? 0.3 : -0.3);
       target = new THREE.Vector3(who.x + Math.sin(ang) * 2.6, 1.5, who.z + Math.cos(ang) * 2.6);
       look = new THREE.Vector3(who.x, 1.25, who.z);
-      rate = k % 0.5 < 0.05 ? 30 : 4;
+      rate = (k * cnt) % 1 < 0.1 ? 30 : 4;
     } else if (s.phase === 'matchEnd' && s.winner >= 0) {
       const w = s.f[s.winner];
       const ang = Math.atan2(w.fx, w.fz) + 0.5 + this.time * 0.2;

@@ -4,6 +4,7 @@
 // hardest tier has to guess against fast moves, like a human would.
 import { IN, makeRng } from './core.js';
 import { FIGHTERS, movesFor } from './fighters.js';
+import { POWER_MAX } from './powers.js';
 
 export const AI_TIERS = {
   rookie:   { label: 'ROOKIE', react: 26, interval: 30, block: 0.15, recog: 0.5, punish: 0.0, whiff: 0.0, aa: 0.05, tech: 0.05, parry: 0, sidestep: 0, special: 0.05, combo: 1, aggression: 0.38, mistake: 0.35, spacing: 0.2, adapt: 0, mash: 0.15, ult: 0.3, confirm: false, getup: 0.1, guardBias: 0.2 },
@@ -89,7 +90,10 @@ function queueCombo(ai, tokens, gap, confirm) {
 export function aiThink(s, i) {
   const ai = s.ai[i];
   const p = P(ai);
-  const me = s.f[i], op = s.f[1 - i];
+  const me = s.f[i];
+  if (me.out || me.tgt < 0 || !s.f[me.tgt]) { ai.plan.length = 0; return 0; }
+  const op = s.f[me.tgt];
+  if (ai.tgtSeen !== me.tgt) { ai.tgtSeen = me.tgt; ai.hist.length = 0; ai.plan.length = 0; ai.guard = 0; }
   // ---- perception (delayed) ----
   ai.hist.push({ st: op.st, mv: op.mv, mf: op.mf, x: op.x, z: op.z, y: op.y, crouch: op.crouch, guard: op.guard, fr: s.frame });
   if (ai.hist.length > 40) ai.hist.shift();
@@ -125,7 +129,9 @@ export function aiThink(s, i) {
   ai.techAt = -1;
   if (me.st === 'dizzy') return (s.frame % 4 === 0 && r() < p.mash) ? (s.frame % 8 ? IN.LP : IN.LK) : 0;
   if (me.st === 'down') return (me.stf < 24 && r() < p.getup * 0.2) ? IN.UP : 0;
-  if (['hitstun', 'air', 'ultVictim', 'wall', 'getup', 'parried', 'ko', 'win', 'lose', 'throwing', 'ultSeq'].includes(me.st)) { ai.plan.length = 0; return 0; }
+  if (['hitstun', 'air', 'ultVictim', 'wall', 'getup', 'parried', 'ko', 'win', 'lose', 'throwing', 'ultSeq', 'power'].includes(me.st)) { ai.plan.length = 0; return 0; }
+  // stop charging when someone gets close
+  if (me.st === 'charge' && d < 2.0) { ai.plan.length = 0; ai.guard = 0; return 0; }
 
   // ---- reactive layer: incoming threat ----
   if (ai.newThreat) {
@@ -341,6 +347,10 @@ function decide(s, ai, p, me, op, v, d) {
   });
   // ultimate
   add(me.meter >= 100 && d < 2.0 ? 2 * p.ult : 0, () => { ai.plan.push({ k: IN.ULT, n: 1 }, { n: 8 }); });
+  // power: unleash when full and someone is close; charge up when there's room to breathe
+  const nearby = s.f.filter((o) => o !== me && !o.out && dist(me, o) < 2.4).length;
+  add(me.power >= POWER_MAX && nearby ? 1.2 + nearby * 0.6 : 0, () => { ai.plan.push({ k: IN.CHARGE, n: 1 }, { n: 12 }); });
+  add(me.power < POWER_MAX && far ? 1.0 + (1 - hpRatio) * 1.5 : 0, () => { ai.plan.push({ k: IN.CHARGE, n: 40 + Math.floor(r() * 80) }, { n: 2 }); });
   // guard / wait (defensive patience)
   add(near || mid ? p.guardBias * (h.aggro > 1.5 ? 2.2 : 1.1) : 0, () => {
     const lowGuess = h.low / (h.low + h.mid + h.high + h.over);

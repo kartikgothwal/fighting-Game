@@ -258,10 +258,13 @@ export function buildSneaker(colors, style = 'low', scale = 1, side = 1) {
 // ---------------- fighter ----------------
 const BONE_NAMES = ['hips', 'spine', 'chest', 'neck', 'head', 'lSh', 'lEl', 'lHand', 'rSh', 'rEl', 'rHand', 'lHip', 'lKnee', 'lAnk', 'rHip', 'rKnee', 'rAnk'];
 
-export function buildFighter(fid, { skin = 'og', outfit = 'base', boss = false } = {}) {
+export function buildFighter(fid, { skin = 'og', outfit = 'base', boss = false, custom = null } = {}) {
   const def = FIGHTERS[fid];
-  const look = def.look;
-  const of = look.outfits.find((o) => o.id === outfit) || look.outfits[0];
+  const baseLook = def.look;
+  const baseOf = baseLook.outfits.find((o) => o.id === outfit) || baseLook.outfits[0];
+  // player colour customisation (palette-checked on the server) overrides outfit colours
+  const of = { ...baseOf, ...(custom && custom.top ? { topColor: custom.top } : {}), ...(custom && custom.pants ? { pants: custom.pants } : {}) };
+  const look = custom && custom.hair ? { ...baseLook, hairColor: custom.hair } : baseLook;
   const colors = skinColors(fid, skin);
   const H = look.build.h * (boss ? 1.06 : 1);
   const Wd = look.build.w;

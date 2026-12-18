@@ -101,13 +101,11 @@ test('career: an idle or tampered input log cannot claim a win', async () => {
   await assert.rejects(svc.careerResult(p, 'made-up-ticket', rleEncode([0])), /ticket/i);
 });
 
-test('locked fighters and unaffordable items are refused', async () => {
+test('unknown fighters and items are refused', async () => {
   const svc = makeService();
   const p = await svc.register('Shopper');
-  await assert.rejects(svc.careerTicket(p, 'emperor'), /locked/i);
+  await assert.rejects(svc.careerTicket(p, 'nobody'), /locked/i);
   await assert.rejects(svc.buy(p, 'does-not-exist'), /unknown/i);
-  p.coins = 0;
-  await assert.rejects(svc.buy(p, 'fighter-monsoon'), /coins/i);
 });
 
 test('online: repeated games vs the same rival stop paying (anti-farm)', async () => {
@@ -120,4 +118,95 @@ test('online: repeated games vs the same rival stop paying (anti-farm)', async (
   assert.equal(last[0].rewards.coins, 0);
   const short = await svc.onlineResult(await svc.register('NewA'), await svc.register('NewB'), 0, [st, st], 60 * 5);
   assert.equal(short[0].farmLimited, true);
+});
+
+// ---------------- brawl / powers / loot / upgrades ----------------
+import { IN as IN2, MAX_ROUNDS, ROUND_FRAMES } from '../shared/core.js';
+import { createMatch as cm2, step as st2 } from '../shared/sim.js';
+import { POWERS } from '../shared/powers.js';
+
+function toFight(s, inputs) { while (s.phase !== 'fight') st2(s, inputs()); }
+
+test('rounds are 2 minutes and a match never goes past 3 rounds', () => {
+  assert.equal(ROUND_FRAMES, 120 * 60);
+  assert.equal(MAX_ROUNDS, 3);
+  // two idle players: every round times out as a draw, the match must still end after round 3
+  const s = cm2({ p1: { fighter: 'streetking' }, p2: { fighter: 'velocity' }, seed: 5, arena: 'flagship' });
+  while (!s.over && s.frame < 60 * 60 * 12) st2(s, [0, 0]);
+  assert.ok(s.over);
+  assert.equal(s.round, 3);
+  assert.ok(s.winner === 0 || s.winner === 1);
+});
+
+test('holding CHARGE fills power and heals (capped); tapping when full unleashes the power', () => {
+  const s = cm2({ p1: { fighter: 'streetking' }, p2: { fighter: 'velocity' }, seed: 9, arena: 'flagship' });
+  toFight(s, () => [0, 0]);
+  const me = s.f[0];
+  me.hp = me.maxHp * 0.5;
+  const hp0 = me.hp;
+  for (let i = 0; i < 60 * 5; i++) st2(s, [IN2.CHARGE, 0]);
+  assert.equal(me.power, 100);
+  assert.ok(me.hp > hp0, 'charging heals');
+  assert.ok(me.hp - hp0 <= me.maxHp * 0.3 + 1e-6, 'heal is capped per round');
+  st2(s, [0, 0]);
+  st2(s, [IN2.CHARGE, 0]);
+  assert.equal(me.st, 'power');
+  for (let i = 0; i < 40; i++) st2(s, [0, 0]);
+  assert.ok(me.pw.t > 0, `${POWERS.streetking.name} buff active`);
+  assert.equal(me.power, 0);
+});
+
+test('free-for-all: 6 fighters, eliminations, loot pickups, placings and points', () => {
+  const players = ['streetking', 'velocity', 'goldensole', 'neonstriker', 'shadowstep', 'monsoon'].map((f) => ({ fighter: f, ai: 'elite' }));
+  const s = cm2({ players, seed: 77, arena: 'dome' });
+  const seen = {};
+  while (!s.over) { st2(s, players.map(() => 0)); for (const e of s.events) seen[e.t] = (seen[e.t] || 0) + 1; }
+  assert.ok(seen.elim > 0, 'fighters get eliminated');
+  assert.ok(seen.lootDrop > 0 && seen.loot > 0, 'loot drops and gets picked up');
+  assert.ok(s.round <= 3);
+  const places = s.stats.map((x) => x.place).sort();
+  assert.deepEqual(places, [1, 2, 3, 4, 5, 6]);
+  assert.equal(s.stats[s.winner].place, 1);
+  assert.ok(s.f.every((f) => f.pts >= 0) && s.f[s.winner].pts > 0);
+});
+
+test('everything is unlocked; customisation only accepts palette colours', async () => {
+  const svc = makeService();
+  const p = await svc.register('Unlocked');
+  assert.equal(p.fighters.length, Object.keys(FIGHTERS).length);
+  const prof = await svc.customize(p, 'monsoon', { top: '#1f4fd1', hair: 'javascript:alert(1)' });
+  assert.deepEqual(prof.custom.monsoon, { top: '#1f4fd1' });
+  assert.ok(prof.items.length > 10);
+});
+
+test('online brawl results: placings drive rating and rewards for every player', async () => {
+  const svc = makeService();
+  const ps = [];
+  for (const n of ['BrA', 'BrB', 'BrC', 'BrD']) ps.push(await svc.register(n));
+  const mk = (place, points) => ({ maxCombo: 3, dmg: 50, hits: 10, specials: 1, parries: 0, ults: 0, ultKO: false, perfect: 0, rounds: 0, counters: 0, throws: 0, points, kills: 0, place });
+  const res = await svc.brawlResult(ps, 2, [mk(3, 500), mk(4, 100), mk(1, 3000), mk(2, 900)], 60 * 90);
+  assert.equal(res[2].won, true);
+  assert.ok(res[2].ratingDelta > 0 && res[1].ratingDelta < 0);
+  assert.ok(res[2].rewards.coins > res[3].rewards.coins && res[3].rewards.coins > res[1].rewards.coins);
+});
+
+test('simple controls: mashing PUNCH auto-combos into the signature; direction picks the move; SPECIAL becomes ULTIMATE', () => {
+  const s = cm2({ p1: { fighter: 'streetking' }, p2: { fighter: 'velocity' }, seed: 3, arena: 'flagship' });
+  toFight(s, () => [0, 0]);
+  const me = s.f[0], op = s.f[1];
+  // walk in close
+  while (Math.hypot(me.x - op.x, me.z - op.z) > 0.9) st2(s, [IN2.RIGHT, 0]);
+  const seen = new Set();
+  for (let i = 0; i < 90; i++) { st2(s, [i % 6 < 2 ? IN2.PUNCH : 0, 0]); if (me.mv) seen.add(me.mv); }
+  assert.ok(seen.has('jab') && seen.has('jab2'), 'jab chain');
+  assert.ok(seen.has('sig') || [...seen].some((m) => m !== 'jab' && m !== 'jab2'), 'string continues past jab2: ' + [...seen]);
+  // down + punch = launcher
+  for (let i = 0; i < 80; i++) st2(s, [0, 0]);
+  op.hp = op.maxHp;
+  st2(s, [IN2.DOWN, 0]); st2(s, [IN2.DOWN | IN2.PUNCH, 0]);
+  assert.equal(me.mv, 'uppercut');
+  for (let i = 0; i < 90; i++) st2(s, [0, 0]);
+  me.meter = 100;
+  st2(s, [IN2.SP, 0]);
+  assert.equal(me.mv, 'ult');
 });

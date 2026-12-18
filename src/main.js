@@ -2,7 +2,7 @@ import './styles.css';
 import { Renderer3D } from './render/scene.js';
 import { initInput, buildTouchControls, resetTouch } from './game/input.js';
 import { initAudio, unlockAudio, setVolumes } from './game/audio.js';
-import { connectBackend } from './game/backend.js';
+import { connectBackend, serverReachable } from './game/backend.js';
 import { findLogo } from './brand.js';
 import { screens } from './ui/screens.js';
 
@@ -89,4 +89,13 @@ class App {
   app.backend = backend;
   app.ready = true;
   if (app.screen && app.screen.onReady) app.screen.onReady();
+  // offline because the server was down at load: when it comes back, switch to online (never mid-match)
+  if (!backend.online) {
+    const poll = setInterval(async () => {
+      if (app.session || !(await serverReachable())) return;
+      clearInterval(poll);
+      app.toast('Game server is back — reconnecting…');
+      setTimeout(() => location.reload(), 1200);
+    }, 5000);
+  }
 })();

@@ -12,6 +12,7 @@ import { ARENAS } from '../render/arena.js';
 import { skinColors } from '../render/models.js';
 import { MatchSession } from '../game/session.js';
 import { Net } from '../game/net.js';
+import { serverReachable } from '../game/backend.js';
 import { sfx, playMusic, stopMusic, announce, unlockAudio } from '../game/audio.js';
 import { KEYMAPS } from '../game/input.js';
 import { brandMark, BRAND } from '../brand.js';
@@ -857,9 +858,16 @@ function leaderboards(app, params = {}) {
 function online(app, params = {}) {
   const root = app.uiRoot;
   if (!app.backend.online) {
-    root.innerHTML = `${topbar(app)}<div class="panel center-panel"><h2>ONLINE VERSUS</h2><p>Real online multiplayer runs through the game server, which simulates every match authoritatively and grants rewards. The server is not reachable right now, so you are in offline mode.</p><p class="muted">Start it with <code>npm run dev</code> (development) or <code>npm run build && npm start</code>, then reload. Want to play on one device? Use <b>LOCAL VERSUS</b> instead.</p><button class="btn primary" data-local data-nav>LOCAL VERSUS</button></div>`;
+    root.innerHTML = `${topbar(app)}<div class="panel center-panel"><h2>CAN'T REACH THE GAME SERVER</h2><p>Online brawls run on the game server, and it wasn't reachable when this page loaded (it may have been restarting). Until it reconnects you are in offline mode, and progress is saved on this device only.</p><p class="muted">Make sure the server is running (<code>npm start</code>), then press RECONNECT. Want to play on one device instead? Use <b>BRAWL VS BOTS</b> or <b>LOCAL VERSUS</b>.</p>
+      <div class="online-actions"><button class="btn primary xl" data-retry data-nav>RECONNECT</button><button class="btn" data-bots data-nav>BRAWL VS BOTS</button><button class="btn" data-local data-nav>LOCAL VERSUS</button></div><p class="status muted"></p></div>`;
     bindBack(app, root);
     $(root, '[data-local]').onclick = () => app.go('select', { mode: 'local' });
+    $(root, '[data-bots]').onclick = () => app.go('select', { mode: 'bots' });
+    $(root, '[data-retry]').onclick = async () => {
+      $(root, '.status').textContent = 'Checking…';
+      if (await serverReachable()) { $(root, '.status').textContent = 'Connected — reloading…'; location.reload(); }
+      else { sfx('deny'); $(root, '.status').textContent = 'Still not reachable. Is the server running?'; }
+    };
     return;
   }
   playMusic(5, 0.9);

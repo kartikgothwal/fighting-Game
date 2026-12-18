@@ -82,14 +82,23 @@ class OfflineBackend {
   signOut() { this.data.current = null; this.save(); this.raw = null; this.profile = null; }
 }
 
-export async function connectBackend() {
+// Is the game server reachable right now?
+export async function serverReachable(timeout = 2500) {
   try {
     const ctl = new AbortController();
-    const to = setTimeout(() => ctl.abort(), 2500);
-    const r = await fetch('/api/health', { signal: ctl.signal });
+    const to = setTimeout(() => ctl.abort(), timeout);
+    const r = await fetch('/api/health', { signal: ctl.signal, cache: 'no-store' });
     clearTimeout(to);
-    if (r.ok && (await r.json()).ok) { const b = new OnlineBackend(); await b.load(); return b; }
-  } catch { /* fall through to offline */ }
+    return r.ok && !!(await r.json()).ok;
+  } catch { return false; }
+}
+
+export async function connectBackend() {
+  // retry a few times so a server that is just restarting doesn't drop the game into offline mode
+  for (let i = 0; i < 4; i++) {
+    if (await serverReachable()) { const b = new OnlineBackend(); await b.load(); return b; }
+    await new Promise((r) => setTimeout(r, 1200));
+  }
   const b = new OfflineBackend();
   await b.load();
   return b;

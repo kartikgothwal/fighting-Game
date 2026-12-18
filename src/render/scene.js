@@ -8,18 +8,27 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { FIGHTERS, movesFor } from '../../shared/fighters.js';
 import { EFFECTS } from '../../shared/progression.js';
 import { LOOT, POWERS } from '../../shared/powers.js';
-import { buildFighter, buildSneaker, skinColors } from './models.js';
+import { buildFighter, buildSneaker, buildSneakerLow, skinColors } from './models.js';
 import { targetPose, lerpPose, JOINTS } from './anim.js';
 import { buildArena, ARENAS } from './arena.js';
+import { kaykitReady, createKayKitFighter, clipNamed, impactOf, reachOf, crouchTime, attackClipName, ULT_CLIPS } from './kaykit.js';
 import { Particles, Rings, Shake } from './vfx.js';
 
 const D2R = Math.PI / 180;
 const VFX_COLOR = { fire: '#ff5a1f', wind: '#bdf6ff', lightning: '#3ef0ff', gold: '#ffd24a', quake: '#d9a066', neon: '#ff2bd6', shadow: '#a066ff', water: '#22d3ee' };
 
+const smoothstep = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+const firstHitFrame = (m) => (m.hits && m.hits.length ? m.hits[0].at : m.grab ? m.grab.at : m.projectile ? m.projectile.at : Math.round(m.total * 0.4));
+
 class FighterView {
   constructor(scene, f) {
     this.def = FIGHTERS[f.id];
-    this.model = buildFighter(f.id, { skin: f.skin, outfit: f.outfit, boss: f.boss, custom: f.custom });
+    this.kk = kaykitReady();
+    this.model = this.kk
+      ? createKayKitFighter(f.id, { skin: f.skin, boss: f.boss, custom: f.custom, colors: skinColors(f.id, f.skin), buildSneaker: buildSneakerLow })
+      : buildFighter(f.id, { skin: f.skin, outfit: f.outfit, boss: f.boss, custom: f.custom });
+    this.actions = {};
+    this.cur = null; this.curAct = null; this.lastSt = null; this.lastStf = 0; this.lastMf = 0;
     this.slot = f.slot;
     this.victory = f.victory;
     const eff = f.effect && EFFECTS.find((e) => e.id === f.effect);
@@ -33,6 +42,7 @@ class FighterView {
     this.yaw = Math.atan2(f.fx, f.fz);
   }
   apply(f, t, dt, extra) {
+    if (this.kk) return this.applyKK(f, t, dt, extra);
     const target = targetPose(f, this.def, t, extra);
     const snappy = f.st === 'attack' || f.st === 'ultSeq' || f.st === 'throwing';
     const k = snappy ? 1 - Math.exp(-dt * 40) : 1 - Math.exp(-dt * 16);
@@ -60,6 +70,117 @@ class FighterView {
     const inv = f.invuln > 0 && f.st !== 'getup';
     this.model.root.traverse((o) => { if (o.isMesh && o.material.transparent !== undefined) { /* keep cheap */ } });
     this.model.body.visible = !(inv && f.st === 'attack' && Math.floor(t * 30) % 2 === 0 && this.def.id === 'shadowstep');
+  }
+  // ---- KayKit animated fighters ----
+  play(name, { loop = true, speed = 1, fade = 0.14, time = null, restart = false } = {}) {
+    const fam = this.model.fam;
+    const clip = clipNamed(fam, name);
+    let act = this.actions[name];
+    if (!act) act = this.actions[name] = this.model.mixer.clipAction(clip);
+    if (this.cur !== name || restart) {
+      act.reset();
+      act.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      act.clampWhenFinished = !loop;
+      act.enabled = true;
+      act.setEffectiveWeight(1);
+      act.play();
+      if (this.curAct && this.curAct !== act) act.crossFadeFrom(this.curAct, fade, false);
+      this.cur = name; this.curAct = act;
+    }
+    if (time !== null) { act.setEffectiveTimeScale(0); act.time = Math.max(0, Math.min(time, clip.duration - 0.001)); }
+    else act.setEffectiveTimeScale(speed);
+    return clip;
+  }
+  applyKK(f, t, dt, extra) {
+    const m = this.model;
+    const fam = m.fam;
+    m.root.position.set(f.x, f.y, f.z);
+    const wantYaw = Math.atan2(f.fx, f.fz);
+    let dy = wantYaw - this.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    this.yaw += dy * (1 - Math.exp(-dt * (f.st === 'attack' ? 30 : 18)));
+    m.root.rotation.y = this.yaw;
+    const st = f.st;
+    const entered = st !== this.lastSt;
+    const rehit = (st === 'hitstun' || st === 'blockstun') && (f.stf || 0) > this.lastStf;
+    const idleName = fam === 'skeleton' ? 'Idle_Combat' : 'Unarmed_Idle';
+    const prog = (total) => 1 - (f.stf || 0) / total;
+    let lunge = 0;
+    switch (st) {
+      case 'attack': {
+        const mv = movesFor(f.id)[f.mv];
+        if (!mv) { this.play(idleName); break; }
+        const name = attackClipName(f.id, f.mv);
+        const clip = clipNamed(fam, name);
+        const imp = impactOf(fam, name, clip);
+        const at = Math.max(1, firstHitFrame(mv));
+        const mf = f.mf || 0;
+        // impact of the animation lands exactly on the frame the move becomes active
+        const time = mf <= at ? (mf / at) * imp : imp + ((mf - at) / Math.max(1, mv.total - at)) * (clip.duration - imp);
+        this.play(name, { loop: false, time, fade: 0.06, restart: entered || mf < this.lastMf });
+        // short chibi limbs: lunge the body forward so the strike visibly reaches the distance the
+        // simulation hits at — builds up to the impact frame, holds while active, eases back after
+        const h = mv.hits && mv.hits[0];
+        if (h) {
+          // close the distance only up to the target's visible surface (chibi bodies are wide)
+          const animReach = reachOf(fam, name, m.H);
+          let gap = Math.max(0, h.reach + h.radius * 0.4 - animReach);
+          if (extra.tgtDist !== undefined) gap = Math.min(gap, Math.max(0, extra.tgtDist - 0.3 * (m.H / 1.82) - animReach));
+          const end = at + (h.len || 2);
+          const k = mf < at ? smoothstep((mf - at * 0.35) / (at * 0.65)) : mf <= end ? 1 : 1 - smoothstep((mf - end) / 12);
+          lunge = gap * k;
+        }
+        break;
+      }
+      case 'idle':
+        if (f.guard === 1) this.play('Blocking', { fade: 0.08 });
+        else if (f.walking > 0) this.play('Walking_A', { speed: 1.35 });
+        else if (f.walking < 0) this.play('Walking_Backwards', { speed: 1.2 });
+        else this.play(idleName);
+        break;
+      case 'crouch': this.play('PickUp', { time: crouchTime(fam), fade: 0.1 }); break;
+      case 'blockstun': this.play('Block_Hit', { loop: false, restart: entered || rehit, fade: 0.05 }); break;
+      case 'hitstun': case 'parried': case 'wall':
+        this.play((f.stf + f.slot) % 2 ? 'Hit_A' : 'Hit_B', { loop: false, restart: entered || rehit, fade: 0.04, speed: 1.3 }); break;
+      case 'ultVictim': this.play('Hit_A', { speed: 1.8 }); break;
+      case 'dizzy': this.play('Hit_B', { speed: 0.45 }); break;
+      case 'thrown': this.play('Hit_B', { loop: false, speed: 0.6 }); break;
+      case 'air': case 'ko': this.play('Death_A', { loop: false, speed: 1.35, fade: 0.08 }); break;
+      case 'down': if (this.cur !== 'Death_A') this.play('Lie_Idle'); break;
+      case 'getup': { const c = clipNamed(fam, 'Lie_StandUp'); this.play('Lie_StandUp', { time: prog(22) * c.duration, fade: 0.08 }); break; }
+      case 'sidestep': { const n = (f.ssDir || 1) > 0 ? 'Dodge_Left' : 'Dodge_Right'; this.play(n, { time: prog(18) * clipNamed(fam, n).duration, fade: 0.06 }); break; }
+      case 'dash': this.play('Running_A', { speed: 1.5, fade: 0.08 }); break;
+      case 'backdash': this.play('Dodge_Backward', { time: prog(20) * clipNamed(fam, 'Dodge_Backward').duration, fade: 0.06 }); break;
+      case 'prejump': this.play('Jump_Start', { loop: false, speed: 2, fade: 0.06 }); break;
+      case 'jump': this.play('Jump_Idle', { fade: 0.1 }); break;
+      case 'land': this.play('Jump_Land', { loop: false, speed: 1.6, fade: 0.06 }); break;
+      case 'throwing': this.play('Throw', { time: Math.min(1, (extra.throwT || 0) / 30) * clipNamed(fam, 'Throw').duration, fade: 0.06 }); break;
+      case 'ultSeq': {
+        const ct = extra.cineT || 0;
+        const name = ULT_CLIPS[Math.floor(ct / 9) % ULT_CLIPS.length];
+        const c = clipNamed(fam, name);
+        this.play(name, { time: ((ct % 9) / 9) * c.duration * 0.75, fade: 0.04 });
+        break;
+      }
+      case 'charge': this.play('Spellcasting', { speed: 1.2 }); break;
+      case 'power': this.play('Spellcast_Raise', { time: Math.min(1, (f.stf || 0) / 30) * clipNamed(fam, 'Spellcast_Raise').duration, fade: 0.06 }); break;
+      case 'win': this.play('Cheer'); break;
+      case 'lose': this.play('PickUp', { time: crouchTime(fam), fade: 0.3 }); break;
+      case 'intro': this.play(fam === 'skeleton' ? 'Taunt' : 'Cheer', { loop: false, speed: 1.1 }); break;
+      default: this.play(idleName);
+    }
+    this.lastSt = st; this.lastStf = f.stf || 0; this.lastMf = f.mf || 0;
+    this.lunge = (this.lunge || 0) + (lunge - (this.lunge || 0)) * (1 - Math.exp(-dt * 30));
+    m.model.position.z = this.lunge;
+    m.mixer.update(dt);
+    // hit flash
+    if (this.flash > 0) {
+      this.flash -= dt;
+      const v = Math.max(0, this.flash / 0.12);
+      for (const mt of m.mats) mt.emissive.setRGB(v * 0.45, v * 0.16, v * 0.1);
+    }
+    m.model.visible = !(f.invuln > 0 && f.st === 'attack' && Math.floor(t * 30) % 2 === 0 && this.def.id === 'shadowstep');
   }
   updateEnds() {
     this.model.root.updateMatrixWorld(true);
@@ -240,7 +361,7 @@ export class Renderer3D {
     const L = LOOT[it.k];
     const g = new THREE.Group();
     const col = new THREE.Color(L.color);
-    const sn = buildSneaker({ upper: L.color, accent: '#111111', sole: '#f2f2f2', lace: '#ffffff', glow: L.color }, 'low', 0.9);
+    const sn = buildSneakerLow({ upper: L.color, accent: '#111111', sole: '#f2f2f2', lace: '#ffffff', glow: L.color }, 'low', 0.9);
     sn.position.y = 0.55;
     g.add(sn);
     const box = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), new THREE.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: 0.55, toneMapped: false }));
@@ -446,7 +567,8 @@ export class Renderer3D {
     // fighters
     s.f.forEach((f, i) => {
       const v = this.views[i];
-      const extra = { lastHitLevel: this.lastHitLevel[i], victory: v.victory, introT: s.phase === 'intro' ? (s.pf / 170) * 1.4 : 2, throwT: s.throwSeq && s.throwSeq.attacker === i ? s.throwSeq.t : 0, cineT: s.cine ? s.cine.t : 0 };
+      const tg = s.f[f.tgt];
+      const extra = { tgtDist: tg && tg !== f ? Math.hypot(tg.x - f.x, tg.z - f.z) : undefined, lastHitLevel: this.lastHitLevel[i], victory: v.victory, introT: s.phase === 'intro' ? (s.pf / 170) * 1.4 : 2, throwT: s.throwSeq && s.throwSeq.attacker === i ? s.throwSeq.t : 0, cineT: s.cine ? s.cine.t : 0 };
       v.apply(f, t, dt, extra);
       v.updateEnds();
       // sneaker / limb trails during attacks
@@ -468,7 +590,7 @@ export class Renderer3D {
       if (f.st === 'dizzy') {
         if (!v.dizzy) {
           v.dizzy = new THREE.Group();
-          for (let k = 0; k < 3; k++) { const sn = buildSneaker(v.model.colors, v.def.sneaker.style, 0.8); sn.userData.k = k; v.dizzy.add(sn); }
+          for (let k = 0; k < 3; k++) { const sn = buildSneakerLow(v.model.colors, v.def.sneaker.style, 0.8); sn.userData.k = k; v.dizzy.add(sn); }
           this.scene.add(v.dizzy);
         }
         const hp = new THREE.Vector3(); v.model.J.head.getWorldPosition(hp);

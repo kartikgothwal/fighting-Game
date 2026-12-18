@@ -93,7 +93,7 @@ function splash(app) {
     <h1 class="game-title"><span class="t1">SOLE</span><span class="t2">FIGHTERS</span></h1>
     <p class="tagline">THE ${h(BRAND.name.toUpperCase())} CHAMPIONSHIP</p>
     <div class="press">LOADING…</div>
-    <p class="legal">Original characters, sneakers, music and arenas. A 3D sneaker fighting game.</p>
+    <p class="legal">Fighter models &amp; animations: KayKit by Kay Lousberg (CC0). Original sneakers, music and arenas.</p>
   </div>`;
   app.r3d.showcase({ fighters: [{ id: 'streetking', skin: 'og' }, { id: 'velocity', skin: 'og' }], vs: true, orbit: 0.25 });
   let ready = false;
@@ -109,6 +109,7 @@ function splash(app) {
   return {
     onReady() {
       ready = true;
+      app.r3d.showcase({ fighters: [{ id: 'streetking', skin: 'og' }, { id: 'goldenlegend', skin: 'og' }], vs: true, orbit: 0.25 }); // now with the loaded models
       $(root, '.brand-slot').innerHTML = brandMark('xl');
       const tap = matchMedia('(pointer: coarse)').matches ? 'TAP' : 'PRESS ANY KEY';
       $(root, '.press').textContent = inviteCode() ? `${tap} TO JOIN ROOM ${inviteCode().toUpperCase()}` : matchMedia('(pointer: coarse)').matches ? 'TAP TO START' : 'PRESS ANY KEY';

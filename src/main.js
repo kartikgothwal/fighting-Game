@@ -3,6 +3,7 @@ import { Renderer3D } from './render/scene.js';
 import { initInput, buildTouchControls, resetTouch } from './game/input.js';
 import { initAudio, unlockAudio, setVolumes } from './game/audio.js';
 import { connectBackend, serverReachable } from './game/backend.js';
+import { preloadKayKit } from './render/kaykit.js';
 import { findLogo } from './brand.js';
 import { screens } from './ui/screens.js';
 
@@ -85,7 +86,7 @@ class App {
   const app = new App();
   window.__app = app;
   app.go('splash');
-  const [backend] = await Promise.all([connectBackend(), findLogo()]);
+  const [backend] = await Promise.all([connectBackend(), findLogo(), preloadKayKit()]);
   app.backend = backend;
   app.ready = true;
   if (app.screen && app.screen.onReady) app.screen.onReady();

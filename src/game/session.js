@@ -1,4 +1,6 @@
-// Runs one match: local simulation (career / local versus / training) or online snapshot playback.
+// Runs one match: local simulation (career / local versus / training), online rollback
+// (peer-to-peer rooms: net.rb predicts and re-simulates locally) or online snapshot playback
+// (WebSocket game server).
 import { createMatch, step, matchPlayers } from '../../shared/sim.js';
 import { FIGHTERS } from '../../shared/fighters.js';
 import { IN } from '../../shared/core.js';
@@ -33,7 +35,14 @@ export class MatchSession {
     app.r3d.setupMatch({ arena: cfg.arena, arenaSkin, fighters, you: this.you });
     this.hud = new Hud(app.hudRoot, { names, fighters, labels, you: this.you, r3d: app.r3d });
     playMusic(ARENAS[cfg.arena] ? ARENAS[cfg.arena].music : 0, 1);
-    if (mode === 'online') {
+    if (mode === 'online' && net.p2p && net.rb) {
+      // rollback: the local simulation is the view, our own inputs show up immediately
+      this.rb = net.rb;
+      this.view = this.rb.core.s;
+      this.rb.onEvents = (evs, s) => { this.view = s; this.handleEvents(evs); };
+      if (this.rb.core.frame === 0) this.handleEvents(this.view.events); // intro
+      if (app.pendingEnd) { const m = app.pendingEnd; app.pendingEnd = null; setTimeout(() => this.finishOnline(m), 0); }
+    } else if (mode === 'online') {
       this.view = null;
       net.on('snap', (m) => {
         this.snaps.push({ at: performance.now(), s: m.s, ev: m.ev, fired: false });
@@ -127,7 +136,19 @@ export class MatchSession {
     return 0;
   }
 
+  tickRollback(dt) {
+    const rb = this.rb;
+    const p = pollPlayer('p1', { solo: true });
+    if (this.slot >= 0) rb.setLocal(p.bits, p.pressed);
+    rb.update();
+    const s = rb.core.s;
+    this.view = s;
+    this.app.r3d.frame(dt, s);
+    this.hud.update(dt, s);
+  }
+
   tickOnline(dt) {
+    if (this.rb) return this.tickRollback(dt);
     // send local input every frame it changes (plus a heartbeat); spectators only watch
     const p = pollPlayer('p1', { solo: true });
     this.sendT += dt;
@@ -173,12 +194,14 @@ export class MatchSession {
     if (this.ended) return;
     this.ended = true;
     this.net.off('snap');
+    if (this.rb) this.rb.onEvents = null;
     this.onEnd(msg);
   }
 
   dispose() {
     this.ended = true;
     if (this.net) this.net.off('snap');
+    if (this.rb) this.rb.onEvents = null;
     this.app.hudRoot.innerHTML = '';
   }
 }

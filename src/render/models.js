@@ -4,6 +4,7 @@
 // gloved fists, hair shells and clothing bands. The joint names and rest positions match the
 // animation system in anim.js.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { FIGHTERS } from '../../shared/fighters.js';
 
@@ -173,10 +174,51 @@ function footShape(len, width, heel = -0.085) {
   s.bezierCurveTo(...P(-hw * 0.9, heel + len * 0.16), ...P(-hw * 0.95, heel), ...P(0, heel));
   return s;
 }
+// detail level for sneakers: 'low' (feet in matches, shelves — about 8x fewer vertices) or 'high' (close-ups)
+let SNEAKER_LOD = 'high';
 function extrudeUp(shape, depth, bevel) {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, curveSegments: 20, bevelEnabled: !!bevel, bevelThickness: bevel ? bevel.t : 0, bevelSize: bevel ? bevel.s : 0, bevelSegments: bevel ? bevel.n || 3 : 0 });
+  const low = SNEAKER_LOD !== 'high', tiny = SNEAKER_LOD === 'tiny';
+  const g = new THREE.ExtrudeGeometry(shape, { depth, curveSegments: tiny ? 3 : low ? 7 : 20, bevelEnabled: !!bevel, bevelThickness: bevel ? bevel.t : 0, bevelSize: bevel ? bevel.s : 0, bevelSegments: bevel ? (low ? 1 : bevel.n || 3) : 0 });
   g.rotateX(-Math.PI / 2);
   return g;
+}
+
+// Lighter sneaker for gameplay distance: low-poly shapes, parts merged into one mesh per material.
+// lod: 'low' (on fighters' feet) or 'tiny' (far-away shelves).
+export function buildSneakerLow(colors, style = 'low', scale = 1, side = 1, lod = 'low') {
+  SNEAKER_LOD = lod;
+  let g;
+  try { g = buildSneaker(colors, style, scale, side); } finally { SNEAKER_LOD = 'high'; }
+  return mergeByMaterial(g);
+}
+
+// Collapse a group's meshes into one mesh per material (static parts only). Keeps the group's own transform.
+export function mergeByMaterial(group) {
+  const out = new THREE.Group();
+  out.position.copy(group.position); out.quaternion.copy(group.quaternion); out.scale.copy(group.scale);
+  group.position.set(0, 0, 0); group.quaternion.identity(); group.scale.set(1, 1, 1);
+  group.updateMatrixWorld(true);
+  const buckets = new Map();
+  group.traverse((o) => {
+    if (!o.isMesh) return;
+    let b = buckets.get(o.material);
+    if (!b) { b = { geos: [], cast: false }; buckets.set(o.material, b); }
+    let gg = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    for (const k of Object.keys(gg.attributes)) if (!['position', 'normal', 'uv'].includes(k)) gg.deleteAttribute(k);
+    if (!gg.attributes.uv) gg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(gg.attributes.position.count * 2), 2));
+    gg.clearGroups();
+    gg.applyMatrix4(o.matrixWorld);
+    b.geos.push(gg);
+    b.cast = b.cast || o.castShadow;
+  });
+  for (const [m, b] of buckets) {
+    const merged = mergeGeometries(b.geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, m);
+    mesh.castShadow = b.cast;
+    out.add(mesh);
+  }
+  return out;
 }
 
 export function buildSneaker(colors, style = 'low', scale = 1, side = 1) {

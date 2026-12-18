@@ -1,0 +1,5 @@
+Fighter models and animations: KayKit Character Pack - Adventurers 1.0 and Skeletons 1.0
+by Kay Lousberg (https://kaylousberg.com), licensed CC0 1.0 (public domain).
+Source: https://github.com/KayKit-Game-Assets
+Optimised for the web with tools/optimize-models.mjs (weapons removed, animations trimmed,
+meshopt-compressed). Sneakers are the game's own procedural models.

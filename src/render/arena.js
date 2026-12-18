@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS } from '../../shared/core.js';
 import { ROSTER } from '../../shared/fighters.js';
-import { buildSneaker, mat } from './models.js';
+import { buildSneaker, buildSneakerLow, mat } from './models.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BRAND } from '../brand.js';
 
 export const ARENAS = {
@@ -182,6 +183,7 @@ export function buildArena(scene, id, skinId) {
   (builders[id] || flagshipDecor)(group, cfg, updaters);
   // environment reflections stay subtle on set pieces so the fighters stand out
   group.traverse((o) => { if (o.isMesh && o.material && 'envMapIntensity' in o.material) o.material.envMapIntensity = o.material.metalness > 0.5 ? 0.8 : 0.3; });
+  mergeArena(group);
   scene.add(group);
   return {
     group, cfg, key,
@@ -201,6 +203,73 @@ function shoeBox(i) {
   return g;
 }
 
+// Bake all static decor of an arena into one mesh per distinct material (shadow flags and textures
+// kept); animated pieces are flagged userData.dynamic and left alone. Hundreds of draw calls -> a few dozen.
+function mergeArena(group) {
+  group.updateMatrixWorld(true);
+  const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const buckets = new Map();
+  const remove = [];
+  const visit = (o) => {
+    if (o.userData.dynamic) return; // keep animated subtrees as they are
+    if (o.isMesh && !o.isSkinnedMesh && !o.isInstancedMesh && !Array.isArray(o.material) && o.geometry.attributes.position) {
+      const m = o.material;
+      const key = [m.uuid === undefined ? '' : m.type, m.color && m.color.getHexString(), m.emissive && m.emissive.getHexString(), m.emissiveIntensity, m.roughness, m.metalness, m.side, m.transparent, m.opacity,
+        m.map && m.map.uuid, m.envMapIntensity, o.castShadow, o.receiveShadow, m.depthWrite, m.toneMapped].join('|');
+      let b = buckets.get(key);
+      if (!b) { b = { mat: m, cast: o.castShadow, recv: o.receiveShadow, geos: [] }; buckets.set(key, b); }
+      let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      g.clearGroups();
+      g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld));
+      b.geos.push(g);
+      remove.push(o);
+    }
+    for (const c of o.children) visit(c);
+  };
+  for (const c of [...group.children]) visit(c);
+  for (const o of remove) o.parent.remove(o);
+  for (const b of buckets.values()) {
+    if (b.geos.length < 2) { // nothing gained: put the single mesh back as-is
+      const mesh = new THREE.Mesh(b.geos[0], b.mat); mesh.castShadow = b.cast; mesh.receiveShadow = b.recv; group.add(mesh); continue;
+    }
+    const merged = mergeGeometries(b.geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, b.mat);
+    mesh.castShadow = b.cast; mesh.receiveShadow = b.recv;
+    group.add(mesh);
+  }
+}
+
+// Merge every mesh under `src` into one mesh per distinct material look (static decor only):
+// hundreds of draw calls become a handful.
+function mergeStatic(src, into) {
+  src.updateMatrixWorld(true);
+  const buckets = new Map();
+  src.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    const key = [m.type, m.color && m.color.getHexString(), m.emissive && m.emissive.getHexString(), m.emissiveIntensity, m.roughness, m.metalness, m.side].join('|');
+    let b = buckets.get(key);
+    if (!b) { b = { mat: m, geos: [] }; buckets.set(key, b); }
+    let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    g.clearGroups();
+    g.applyMatrix4(o.matrixWorld);
+    b.geos.push(g);
+  });
+  for (const b of buckets.values()) {
+    const merged = mergeGeometries(b.geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, b.mat);
+    mesh.castShadow = false; mesh.receiveShadow = false;
+    into.add(mesh);
+  }
+}
+
 function sneakerWall(group, radius, from, to, rows, cfg) {
   const wallM = mat(cfg.night ? '#3a3a46' : '#b9b0a3', { rough: 0.9 });
   const shelfM = mat(cfg.night ? '#22222a' : '#c9a77c', { rough: 0.55 });
@@ -208,16 +277,16 @@ function sneakerWall(group, radius, from, to, rows, cfg) {
   const colorways = ROSTER.flatMap((f) => f.sneaker.colorways.map((c) => [c, f.sneaker.style]));
   let n = 0;
   const cols = 11;
+  const shoes = new THREE.Group(); // built low-detail, then merged into a few meshes (one per material)
   for (let r = 0; r < rows; r++) {
     const y = 1.2 + r * 0.95;
     for (let c = 0; c < cols; c++) {
       const a = from + ((to - from) * (c + 0.5)) / cols;
       const [col, style] = colorways[n++ % colorways.length];
-      const s = buildSneaker(col, style, 1.7);
+      const s = buildSneakerLow(col, style, 1.7, 1, 'tiny');
       s.position.set(Math.cos(a) * radius, y + 0.17, Math.sin(a) * radius);
       s.rotation.y = -a - Math.PI / 2 + 0.6;
-      s.traverse((o) => { o.castShadow = false; });
-      group.add(s);
+      shoes.add(s);
     }
     const shelf = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.2, radius + 0.2, 0.05, 64, 1, true, -to + Math.PI / 2, to - from), shelfM);
     shelf.position.y = y; shelf.material.side = THREE.DoubleSide;
@@ -226,6 +295,7 @@ function sneakerWall(group, radius, from, to, rows, cfg) {
     strip.position.y = y + 0.85; strip.material.side = THREE.DoubleSide;
     group.add(strip);
   }
+  mergeStatic(shoes, group);
   const hgt = rows * 0.95 + 2.4;
   const back = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.5, radius + 0.5, hgt, 64, 1, true, -to + Math.PI / 2, to - from), wallM);
   back.position.y = hgt / 2;
@@ -354,14 +424,14 @@ function factoryDecor(group, cfg, updaters) {
   belt.rotation.x = Math.PI / 2; belt.position.y = 0.85; belt.scale.z = 0.25; belt.receiveShadow = true;
   group.add(belt);
   const boxes = [];
-  for (let i = 0; i < 18; i++) { const b = shoeBox(i); b.scale.setScalar(0.8); group.add(b); boxes.push(b); }
+  for (let i = 0; i < 18; i++) { const b = shoeBox(i); b.scale.setScalar(0.8); b.userData.dynamic = true; group.add(b); boxes.push(b); }
   updaters.push((dt, t) => boxes.forEach((b, i) => { const a = (i / boxes.length) * Math.PI * 2 + t * 0.06; b.position.set(Math.cos(a) * 11.5, 0.95, Math.sin(a) * 11.5); b.rotation.y = -a; }));
   // sole presses
   for (let i = 0; i < 2; i++) {
     const press = new THREE.Group();
     for (const x of [-1.6, 1.6]) { const col = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6, 0.5), steel); col.position.set(x, 3, 0); col.castShadow = true; press.add(col); }
     const head = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.8, 1.5), mat('#d4a017', { metal: 0.3, rough: 0.5 }));
-    head.position.y = 4.5; head.castShadow = true; press.add(head);
+    head.position.y = 4.5; head.castShadow = true; head.userData.dynamic = true; press.add(head);
     const soleS = new THREE.Shape(); soleS.absellipse(0, 0, 1.2, 0.45, 0, Math.PI * 2);
     const sole = new THREE.Mesh(new THREE.ExtrudeGeometry(soleS, { depth: 0.25, bevelEnabled: false }), mat('#e0603a', { rough: 0.6 }));
     sole.rotation.x = -Math.PI / 2; sole.position.y = 0.4; press.add(sole);
@@ -411,7 +481,7 @@ function domeDecor(group, cfg) {
   const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 1.5, 32), mat('#e8e4dc', { rough: 0.3 }));
   ped.position.set(0, 0.75, -10.6); ped.castShadow = true; group.add(ped);
   const gold = { upper: '#d4a017', accent: '#ffe27a', sole: '#b8860b', lace: '#fff1b8', glow: '#ffd700' };
-  const trophy = buildSneaker(gold, 'high', 4);
+  const trophy = buildSneakerLow(gold, 'high', 4);
   trophy.position.set(0, 1.95, -10.6);
   trophy.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.metalness = 1; o.material.roughness = 0.22; } });
   group.add(trophy);
@@ -427,7 +497,7 @@ function domeDecor(group, cfg) {
 function throneDecor(group, cfg, updaters) {
   const stone = mat('#3a302c', { rough: 0.35, metal: 0.1 });
   const goldM = mat('#d4a017', { metal: 0.95, rough: 0.28 });
-  const big = buildSneaker({ upper: '#141416', accent: '#d4a017', sole: '#d4a017', lace: '#ffd24a', glow: '#ff7a2e' }, 'chunky', 16);
+  const big = buildSneakerLow({ upper: '#141416', accent: '#d4a017', sole: '#d4a017', lace: '#ffd24a', glow: '#ff7a2e' }, 'chunky', 16);
   big.rotation.y = Math.PI / 2;
   big.position.set(0, 1.3, -15.5);
   group.add(big);
@@ -448,7 +518,7 @@ function throneDecor(group, cfg, updaters) {
       const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.22, 0.35, 16), goldM);
       bowl.position.set(bx, 1.35, bz); group.add(bowl);
       const fire = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.8, 12), new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#ff7a1a', emissiveIntensity: 2.2, transparent: true, opacity: 0.9 }));
-      fire.position.set(bx, 1.9, bz); group.add(fire);
+      fire.position.set(bx, 1.9, bz); fire.userData.dynamic = true; group.add(fire);
       updaters.push((dt, t) => { fire.scale.set(1 + Math.sin(t * 11 + i) * 0.06, 1 + Math.sin(t * 7 + i) * 0.15, 1); });
     }
   }

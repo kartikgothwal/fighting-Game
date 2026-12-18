@@ -80,10 +80,14 @@ const dist2 = (a, b) => { const dx = b.x - a.x, dz = b.z - a.z; return Math.sqrt
 const isAir = (f) => f.y > 0.001;
 
 // ---------- input helpers ----------
-function dirs(f, inp) {
-  const fwdBit = f.side < 0 ? IN.RIGHT : IN.LEFT;
-  const backBit = f.side < 0 ? IN.LEFT : IN.RIGHT;
-  return { fwd: !!(inp & fwdBit), back: !!(inp & backBit), down: !!(inp & IN.DOWN), up: !!(inp & IN.UP) };
+// LEFT / RIGHT are screen directions. Pressing toward your target = forward, away from it = back
+// (which also blocks); when the target is mostly in front of / behind you on screen, LEFT/RIGHT
+// simply walk you left / right on screen.
+function dirs(s, f, inp) {
+  const lr = (inp & IN.RIGHT ? 1 : 0) - (inp & IN.LEFT ? 1 : 0);
+  const rx = s.camN.z, rz = -s.camN.x; // screen-right on the floor
+  const dot = lr * (rx * f.fx + rz * f.fz);
+  return { fwd: dot > 0.35, back: dot < -0.35, lr, rx, rz, down: !!(inp & IN.DOWN), up: !!(inp & IN.UP) };
 }
 function bufHas(f, bit, frame, within = BUFFER_FRAMES) {
   for (let i = f.buf.length - 1; i >= 0; i--) {
@@ -158,7 +162,7 @@ function chooseCommand(s, f, d) {
 function control(s, f) {
   const inp = f.inp;
   const pressed = inp & ~f.prevIn;
-  const d = dirs(f, inp);
+  const d = dirs(s, f, inp);
   const fr = s.frame;
 
   // double-tap detection (forward / back)
@@ -264,11 +268,11 @@ function control(s, f) {
   f.st = d.down ? 'crouch' : 'idle';
   f.guard = 0;
   if (blockBtn || d.back) f.guard = d.down ? 2 : 1; // 1 = stand guard, 2 = crouch guard
-  if (!d.down && !blockBtn) {
-    const sp = f.walk * spdMul(f);
-    if (d.fwd) { f.vx = f.fx * sp * FIGHTERS[f.id].walk; f.vz = f.fz * sp * FIGHTERS[f.id].walk; f.walking = 1; }
-    else if (d.back) { f.vx = -f.fx * sp * 0.8; f.vz = -f.fz * sp * 0.8; f.walking = -1; }
-    else f.walking = 0;
+  if (!d.down && !blockBtn && d.lr) {
+    // walk exactly the way the player pressed on screen
+    const sp = f.walk * spdMul(f) * (d.fwd ? FIGHTERS[f.id].walk : d.back ? 0.8 : 0.9);
+    f.vx = d.rx * d.lr * sp; f.vz = d.rz * d.lr * sp;
+    f.walking = d.back ? -1 : 1;
   } else f.walking = 0;
 }
 

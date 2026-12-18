@@ -110,7 +110,8 @@ function splash(app) {
     onReady() {
       ready = true;
       $(root, '.brand-slot').innerHTML = brandMark('xl');
-      $(root, '.press').textContent = matchMedia('(pointer: coarse)').matches ? 'TAP TO START' : 'PRESS ANY KEY';
+      const tap = matchMedia('(pointer: coarse)').matches ? 'TAP' : 'PRESS ANY KEY';
+      $(root, '.press').textContent = inviteCode() ? `${tap} TO JOIN ROOM ${inviteCode().toUpperCase()}` : matchMedia('(pointer: coarse)').matches ? 'TAP TO START' : 'PRESS ANY KEY';
       window.addEventListener('keydown', go);
       root.addEventListener('pointerdown', go);
     },
@@ -854,6 +855,34 @@ function online(app, params = {}) {
   playMusic(5, 0.9);
   const p = app.profile;
   let room = null, slot = 0, queueN = -1;
+  // joining a room (invite link or JOIN button): show a loader until we're in, or until a clear error
+  let joining = null; // { code, t0 }
+  let joinTimer = null;
+  const joinLoader = (code) => `<div class="join-overlay" role="alertdialog" aria-busy="true" aria-label="Joining room ${h(code)}">
+      <div class="panel center-panel join-loader">
+        <div class="eyebrow">JOINING ROOM</div>
+        <div class="room-code">${h(code)}</div>
+        <div class="spinner"></div>
+        <p class="jl-step">Finding the room…</p>
+        <div class="jl-bar"><i></i></div>
+        <button class="btn ghost" data-cancel-join data-nav>CANCEL</button>
+      </div></div>`;
+  function startJoin(code) {
+    code = String(code || '').trim().toUpperCase();
+    if (!code) return;
+    joining = { code, t0: performance.now() };
+    render();
+    app.net.send({ t: 'join', code });
+    clearInterval(joinTimer);
+    joinTimer = setInterval(() => {
+      if (!joining) return clearInterval(joinTimer);
+      const el = $(root, '.jl-step');
+      if (!el) return;
+      const sec = (performance.now() - joining.t0) / 1000;
+      el.textContent = sec < 3 ? 'Finding the room…' : sec < 9 ? 'Connecting to the host…' : sec < 20 ? 'Still connecting — some networks take a little longer…' : 'Trying once more…';
+    }, 500);
+  }
+  function endJoin() { joining = null; clearInterval(joinTimer); }
   let myPick = fighterSel(app, p.fighters.includes(p.selected.fighter) ? p.selected.fighter : p.fighters[0]);
   let shown = '';
   const ensureNet = async () => {
@@ -864,6 +893,16 @@ function online(app, params = {}) {
     return app.net;
   };
   function render() {
+    if (!room && joining) {
+      root.innerHTML = joinLoader(joining.code);
+      $(root, '[data-cancel-join]').onclick = () => {
+        endJoin();
+        if (app.net && app.net.close) app.net.close();
+        app.net = null;
+        ensureNet().then((net) => { bind(net); render(); });
+      };
+      return;
+    }
     if (!room) {
       root.innerHTML = `${topbar(app)}
       <div class="page online">
@@ -878,7 +917,7 @@ function online(app, params = {}) {
       const status = (t) => { const el = $(root, '.status'); if (el) el.textContent = t; };
       $(root, '[data-create]').onclick = () => { status('Creating your room…'); app.net.send({ t: 'create' }); };
       const jb = $(root, '[data-brawl]'); if (jb) jb.onclick = () => app.net.send({ t: 'brawl' });
-      $(root, '.join').onsubmit = (e) => { e.preventDefault(); status('Joining…'); app.net.send({ t: 'join', code: e.target.code.value.trim().toUpperCase() }); };
+      $(root, '.join').onsubmit = (e) => { e.preventDefault(); startJoin(e.target.code.value); };
       if (shown !== 'lobby') { shown = 'lobby'; app.r3d.showcase({ fighters: [{ ...myPick, id: myPick.fighter }], menu: true }); }
       return;
     }
@@ -921,10 +960,11 @@ function online(app, params = {}) {
   }
   function leave() { if (app.net) { app.net.send({ t: 'leave' }); app.net.send({ t: 'cancelQuick' }); } }
   function bind(net) {
-    net.on('room', (m) => { room = m; slot = m.slot; queueN = -1; app.lastRoom = m; if (app.screen === screenObj) render(); });
+    net.on('room', (m) => { endJoin(); room = m; slot = m.slot; queueN = -1; app.lastRoom = m; if (app.screen === screenObj) render(); });
     net.on('queue', (m) => { queueN = m.n; if (!room && app.screen === screenObj) render(); });
     net.on('error', (m) => {
       sfx('deny'); app.toast(h(m.msg), 'err');
+      if (joining && !room) { endJoin(); if (app.screen === screenObj) { render(); const st = $(root, '.status'); if (st) st.textContent = m.msg; } }
       if (/room not found/i.test(m.msg) && room) { room = null; app.lastRoom = null; if (app.screen === screenObj) render(); }
     });
     net.on('left', () => { room = null; app.lastRoom = null; if (app.screen === screenObj) render(); });
@@ -945,12 +985,12 @@ function online(app, params = {}) {
     net.on('closed', () => { if (app.screen === screenObj) app.toast('Connection lost — reconnecting…', 'err'); });
     net.on('welcome', (m) => { app.backend.profile = m.profile; });
   }
-  const screenObj = { leave() {} };
-  root.innerHTML = `${topbar(app)}<div class="panel center-panel"><h2>CONNECTING…</h2><div class="spinner"></div></div>`;
+  const screenObj = { leave() { clearInterval(joinTimer); } };
+  const linkCode = !params.resume && new URLSearchParams(location.search).get('room');
+  root.innerHTML = linkCode ? joinLoader(linkCode.toUpperCase()) : `${topbar(app)}<div class="panel center-panel"><h2>CONNECTING…</h2><div class="spinner"></div></div>`;
   ensureNet().then((net) => {
     bind(net);
-    const code = new URLSearchParams(location.search).get('room');
-    if (code && !params.resume) { net.send({ t: 'join', code }); history.replaceState(null, '', location.pathname); }
+    if (linkCode) { history.replaceState(null, '', location.pathname); startJoin(linkCode); return; }
     if (params.resume && app.lastRoom) { room = app.lastRoom; slot = app.lastRoom.slot; net.send({ t: 'join', code: app.lastRoom.code }); }
     render();
   }).catch((e) => {

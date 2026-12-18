@@ -18,7 +18,30 @@ const ARENAS = ['flagship', 'market', 'factory', 'dome', 'throne'];
 const DC_FORFEIT = 60 * 12; // frames a dropped player has to come back before being knocked out
 
 const randomCode = () => Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-const peerOpts = { debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }] } };
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }];
+const ENV = import.meta.env || {};
+
+// Players on different networks (mobile data, many home routers) often can't connect directly;
+// a TURN relay fixes that. Configure one at build time (e.g. Vercel environment variables):
+//   VITE_METERED_DOMAIN=yourapp.metered.live + VITE_METERED_API_KEY=...   (free Metered Open Relay account)
+//   or VITE_TURN_URLS=turn:host:3478,turns:host:443 + VITE_TURN_USERNAME + VITE_TURN_CREDENTIAL
+let iceCache = null;
+export const relayConfigured = !!((ENV.VITE_METERED_DOMAIN && ENV.VITE_METERED_API_KEY) || ENV.VITE_TURN_URLS);
+async function iceServers() {
+  if (iceCache) return iceCache;
+  let turn = [];
+  try {
+    if (ENV.VITE_METERED_DOMAIN && ENV.VITE_METERED_API_KEY) {
+      const r = await fetch(`https://${ENV.VITE_METERED_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(ENV.VITE_METERED_API_KEY)}`);
+      if (r.ok) turn = await r.json();
+    } else if (ENV.VITE_TURN_URLS) {
+      turn = [{ urls: String(ENV.VITE_TURN_URLS).split(',').map((u) => u.trim()).filter(Boolean), username: ENV.VITE_TURN_USERNAME, credential: ENV.VITE_TURN_CREDENTIAL }];
+    }
+  } catch { /* relay unavailable: direct connections only */ }
+  iceCache = [...STUN, ...(Array.isArray(turn) ? turn : [])];
+  return iceCache;
+}
+const FATAL = new Set(['unavailable-id', 'invalid-id', 'invalid-key', 'browser-incompatible', 'ssl-unavailable']);
 
 function cleanSel(m, fallback) {
   const f = FIGHTERS[m && m.fighter] ? m.fighter : (fallback && fallback.fighter) || 'streetking';
@@ -210,13 +233,35 @@ export class P2PNet {
   }
   close() { this.closeAll(); }
 
-  newPeer(id) {
+  async newPeer(id) {
+    const opts = { debug: 0, config: { iceServers: await iceServers() } };
     return new Promise((resolve, reject) => {
-      const peer = id ? new Peer(id, peerOpts) : new Peer(peerOpts);
-      const fail = (e) => { try { peer.destroy(); } catch { /* gone */ } reject(e); };
-      const to = setTimeout(() => fail(new Error('timeout')), 12000);
-      peer.on('open', () => { clearTimeout(to); resolve(peer); });
-      peer.on('error', (e) => { clearTimeout(to); fail(e); });
+      const peer = id ? new Peer(id, opts) : new Peer(opts);
+      let done = false;
+      // these handlers only matter until the peer is open — afterwards errors must NOT destroy it
+      // (that used to kick every guest out whenever one connection hiccuped)
+      const fail = (e) => { if (done) return; done = true; clearTimeout(to); try { peer.destroy(); } catch { /* gone */ } reject(e); };
+      const to = setTimeout(() => fail(new Error('timeout')), 15000);
+      peer.on('open', () => { if (done) return; done = true; clearTimeout(to); resolve(peer); });
+      peer.on('error', fail);
+    });
+  }
+
+  // host: stay registered with the introduction service so new players can always find the room
+  keepFindable(peer) {
+    let tries = 0;
+    const retry = () => {
+      if (this.peer !== peer || peer.destroyed || !peer.disconnected) return;
+      try { peer.reconnect(); } catch { /* destroyed */ }
+      tries++;
+      setTimeout(retry, Math.min(10000, 1500 * tries));
+    };
+    peer.on('disconnected', () => { tries = 0; setTimeout(retry, 500); });
+    peer.on('open', () => { tries = 0; });
+    peer.on('error', (e) => {
+      if (e && FATAL.has(e.type)) this.emit('error', { msg: 'Room connection problem — create a new room' });
+      else if (peer.disconnected) setTimeout(retry, 1500);
+      // other errors (a guest that failed to connect, a network blip) never close the room
     });
   }
 
@@ -235,7 +280,7 @@ export class P2PNet {
       this.me = { id: 'host', name: this.name, sel: cleanSel(this.sel || {}), send: (msg) => setTimeout(() => this.deliver(msg), 0) };
       this.room.add(this.me);
       this.peer.on('connection', (conn) => this.acceptGuest(conn));
-      this.peer.on('disconnected', () => { try { this.peer.reconnect(); } catch { /* destroyed */ } });
+      this.keepFindable(this.peer);
       return;
     }
     this.emit('error', { msg: 'Could not open a room — try again' });
@@ -259,22 +304,46 @@ export class P2PNet {
     conn.on('error', () => { if (player) player.live = false; });
   }
 
-  async joinRoom(code) {
+  async joinRoom(code, attempt = 0) {
     if (!/^[A-Z0-9]{5}$/.test(code)) return this.emit('error', { msg: 'Room codes are 5 letters/numbers' });
     if (this.room && this.room.code === code) return this.room.broadcast();
     if (this.conn && this.conn.open && this.code === code) return this.conn.send({ t: 'sync' }); // already in it
     this.code = code;
     this.closeAll();
-    try { this.peer = await this.newPeer(null); } catch { return this.emit('error', { msg: 'Could not connect — check your internet connection' }); }
-    const conn = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+    try { this.peer = await this.newPeer(null); } catch { return this.emit('error', { msg: 'Could not reach the room service — check your internet connection and try again' }); }
+    const peer = this.peer;
+    const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
     this.conn = conn;
-    let opened = false;
-    const to = setTimeout(() => { if (!opened) { this.closeAll(); this.emit('error', { msg: 'Room not found (or the host closed it)' }); } }, 12000);
-    this.peer.on('error', (e) => {
-      if (e && e.type === 'peer-unavailable') { clearTimeout(to); this.closeAll(); this.emit('error', { msg: 'Room not found (or the host closed it)' }); }
+    let opened = false, settled = false;
+    const blocked = () => (relayConfigured
+      ? 'Could not connect to the host — try again, or ask the host to create a new room'
+      : "Could not connect to the host's network (some Wi-Fi / mobile networks block direct connections). Try again, or play on the same Wi-Fi.");
+    const giveUp = (msg, retry) => {
+      if (settled || opened) return;
+      settled = true; clearTimeout(to);
+      this.closeAll();
+      if (retry && attempt < 1) return this.joinRoom(code, attempt + 1);
+      this.emit('error', { msg });
+    };
+    const to = setTimeout(() => giveUp(blocked(), true), relayConfigured ? 25000 : 18000);
+    peer.on('error', (e) => {
+      if (e && e.type === 'peer-unavailable') giveUp('Room not found — check the code (the host must keep the game open)', false);
     });
-    conn.on('open', () => { opened = true; clearTimeout(to); conn.send({ t: 'hello', name: this.name, sel: this.sel || {} }); });
+    // watch the actual network link: a failed link means the networks blocked it, not a missing room
+    const watchIce = () => {
+      const pc = conn.peerConnection;
+      if (!pc) return setTimeout(watchIce, 200);
+      pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed' && !opened) giveUp(blocked(), true); });
+    };
+    watchIce();
+    conn.on('open', () => { opened = true; settled = true; clearTimeout(to); conn.send({ t: 'hello', name: this.name, sel: this.sel || {} }); });
     conn.on('data', (m) => { if (m && typeof m === 'object') this.deliver(m); });
-    conn.on('close', () => { if (this.conn !== conn) return; this.conn = null; this.emit('error', { msg: 'The host left — the room is closed' }); this.emit('left', {}); });
+    conn.on('close', () => {
+      if (this.conn !== conn) return;
+      this.conn = null;
+      if (!opened) return giveUp(blocked(), true);
+      this.emit('error', { msg: 'Lost the connection to the host — the room may have closed' });
+      this.emit('left', {});
+    });
   }
 }

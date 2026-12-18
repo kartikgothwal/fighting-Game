@@ -12,7 +12,7 @@ import { ARENAS } from '../render/arena.js';
 import { skinColors } from '../render/models.js';
 import { MatchSession } from '../game/session.js';
 import { Net } from '../game/net.js';
-import { serverReachable } from '../game/backend.js';
+import { P2PNet } from '../game/p2p.js';
 import { sfx, playMusic, stopMusic, announce, unlockAudio } from '../game/audio.js';
 import { KEYMAPS } from '../game/input.js';
 import { brandMark, BRAND } from '../brand.js';
@@ -68,7 +68,7 @@ function customFor(p, fid) { return (p && p.custom && p.custom[fid]) || null; }
 
 function topbar(app, back = 'menu') {
   const p = app.profile;
-  const mode = app.backend && app.backend.online ? '<span class="mode on">ONLINE</span>' : '<span class="mode off" title="Game server not reachable — progress saved on this device only, not on leaderboards">OFFLINE</span>';
+  const mode = app.backend && app.backend.online ? '<span class="mode on">ONLINE</span>' : '<span class="mode on" title="Online rooms connect players directly (peer-to-peer)">ONLINE · P2P</span>';
   return `<header class="topbar">
     ${back ? `<button class="btn ghost back" data-back data-nav>◀ BACK</button>` : '<span></span>'}
     <div class="tb-brand">${brandMark('sm')} <b>SOLE FIGHTERS</b></div>
@@ -497,7 +497,7 @@ function matchScreen(app, params) {
   let pingT = null;
   if (params.online) {
     const ni = $(root, '.net-info');
-    pingT = setInterval(() => { params.net.ping(); ni.textContent = `PING ${Math.round(params.net.rtt)} ms · server-authoritative`; }, 1000);
+    pingT = setInterval(() => { params.net.ping(); ni.textContent = params.net.p2p ? (params.net.room ? 'YOU ARE HOSTING · keep this tab open' : `PING ${Math.round(params.net.rtt)} ms`) : `PING ${Math.round(params.net.rtt)} ms · server-authoritative`; }, 1000);
   }
   function cleanup() { offEsc(); if (pingT) clearInterval(pingT); }
   return { leave() { cleanup(); }, session };
@@ -851,27 +851,15 @@ function leaderboards(app, params = {}) {
 // ============================================================ ONLINE
 function online(app, params = {}) {
   const root = app.uiRoot;
-  if (!app.backend.online) {
-    root.innerHTML = `${topbar(app)}<div class="panel center-panel"><h2>CAN'T REACH THE GAME SERVER</h2><p>Online brawls run on the game server, and it wasn't reachable when this page loaded (it may have been restarting). Until it reconnects you are in offline mode, and progress is saved on this device only.</p><p class="muted">Make sure the server is running (<code>npm start</code>), then press RECONNECT. Want to play on one device instead? Use <b>BRAWL VS BOTS</b> or <b>LOCAL VERSUS</b>.</p>
-      <div class="online-actions"><button class="btn primary xl" data-retry data-nav>RECONNECT</button><button class="btn" data-bots data-nav>BRAWL VS BOTS</button><button class="btn" data-local data-nav>LOCAL VERSUS</button></div><p class="status muted"></p></div>`;
-    bindBack(app, root);
-    $(root, '[data-local]').onclick = () => app.go('select', { mode: 'local' });
-    $(root, '[data-bots]').onclick = () => app.go('select', { mode: 'bots' });
-    $(root, '[data-retry]').onclick = async () => {
-      $(root, '.status').textContent = 'Checking…';
-      if (await serverReachable()) { $(root, '.status').textContent = 'Connected — reloading…'; location.reload(); }
-      else { sfx('deny'); $(root, '.status').textContent = 'Still not reachable. Is the server running?'; }
-    };
-    return;
-  }
   playMusic(5, 0.9);
   const p = app.profile;
   let room = null, slot = 0, queueN = -1;
   let myPick = fighterSel(app, p.fighters.includes(p.selected.fighter) ? p.selected.fighter : p.fighters[0]);
   let shown = '';
   const ensureNet = async () => {
+    // with a game server: server-run matches over WebSocket; without one (e.g. Vercel): peer-to-peer rooms
     if (app.net && app.net.ws && app.net.ws.readyState === 1) return app.net;
-    app.net = new Net(app.backend.token);
+    app.net = app.backend.online ? new Net(app.backend.token) : new P2PNet({ name: p.username, sel: myPick });
     await app.net.connect();
     return app.net;
   };
@@ -882,14 +870,15 @@ function online(app, params = {}) {
         <div class="card play-online"><h2>PLAY ONLINE</h2>
           <button class="btn primary xl" data-create data-nav>CREATE ROOM</button>
           <form class="join big"><input name="code" placeholder="ENTER CODE" maxlength="5" autocomplete="off" autocapitalize="characters"><button class="btn xl" data-nav>JOIN</button></form>
-          <button class="btn" data-brawl data-nav>JUMP INTO ANY OPEN ROOM</button>
+          ${app.backend.online ? '<button class="btn" data-brawl data-nav>JUMP INTO ANY OPEN ROOM</button>' : ''}
           <p class="status muted">Create a room and send the code or link to your friends — any number of players, everyone fights at once.</p>
         </div>
       </div>`;
       bindBack(app, root, () => { leave(); app.go('menu'); });
-      $(root, '[data-create]').onclick = () => app.net.send({ t: 'create' });
-      $(root, '[data-brawl]').onclick = () => app.net.send({ t: 'brawl' });
-      $(root, '.join').onsubmit = (e) => { e.preventDefault(); app.net.send({ t: 'join', code: e.target.code.value.trim().toUpperCase() }); };
+      const status = (t) => { const el = $(root, '.status'); if (el) el.textContent = t; };
+      $(root, '[data-create]').onclick = () => { status('Creating your room…'); app.net.send({ t: 'create' }); };
+      const jb = $(root, '[data-brawl]'); if (jb) jb.onclick = () => app.net.send({ t: 'brawl' });
+      $(root, '.join').onsubmit = (e) => { e.preventDefault(); status('Joining…'); app.net.send({ t: 'join', code: e.target.code.value.trim().toUpperCase() }); };
       if (shown !== 'lobby') { shown = 'lobby'; app.r3d.showcase({ fighters: [{ ...myPick, id: myPick.fighter }], menu: true }); }
       return;
     }
@@ -899,7 +888,7 @@ function online(app, params = {}) {
     const link = `${location.origin}${location.pathname}?room=${room.code}`;
     const nReady = room.players.filter((pl) => pl.ready && pl.connected && !pl.host).length;
     const nConn = room.players.filter((pl) => pl.connected).length;
-    const pcard = (pl, i) => `<div class="pcard ${pl.ready ? 'ready' : ''} ${i === slot ? 'me' : ''}" style="--c:${skinColors(pl.sel.fighter, pl.sel.skin).glow}"><div class="eyebrow">${i === slot ? 'YOU' : ''}${pl.host ? (i === slot ? ' · HOST' : 'HOST') : ''}&nbsp;</div><b>${h(pl.name)}</b><span class="muted">${h(pl.rank)} · ${pl.rating}</span><div class="pc-f">${h(FIGHTERS[pl.sel.fighter].name)}</div>${sneakerSVG(skinColors(pl.sel.fighter, pl.sel.skin), FIGHTERS[pl.sel.fighter].sneaker.style, 96)}<div class="pc-s">${room.state === 'match' ? (pl.playing ? '⚔ FIGHTING' : '👁 WATCHING') : pl.ready ? '✔ READY' : pl.connected ? 'choosing…' : 'disconnected'}</div></div>`;
+    const pcard = (pl, i) => `<div class="pcard ${pl.ready ? 'ready' : ''} ${i === slot ? 'me' : ''}" style="--c:${skinColors(pl.sel.fighter, pl.sel.skin).glow}"><div class="eyebrow">${i === slot ? 'YOU' : ''}${pl.host ? (i === slot ? ' · HOST' : 'HOST') : ''}&nbsp;</div><b>${h(pl.name)}</b>${pl.rank ? `<span class="muted">${h(pl.rank)} · ${pl.rating}</span>` : ''}<div class="pc-f">${h(FIGHTERS[pl.sel.fighter].name)}</div>${sneakerSVG(skinColors(pl.sel.fighter, pl.sel.skin), FIGHTERS[pl.sel.fighter].sneaker.style, 96)}<div class="pc-s">${room.state === 'match' ? (pl.playing ? '⚔ FIGHTING' : '👁 WATCHING') : pl.ready ? '✔ READY' : pl.connected ? 'choosing…' : 'disconnected'}</div></div>`;
     root.innerHTML = `${topbar(app)}
     <div class="page room">
       <div class="room-head card"><div><div class="eyebrow">${room.quick ? 'RANKED 1v1' : room.public ? 'PUBLIC BRAWL ROOM' : 'PRIVATE ROOM'} · ${room.players.length} PLAYER${room.players.length === 1 ? '' : 'S'}${room.quick ? '' : ' · NO LIMIT'}</div><div class="room-code">${room.code}</div></div>

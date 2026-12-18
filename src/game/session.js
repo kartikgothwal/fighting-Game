@@ -35,7 +35,11 @@ export class MatchSession {
     playMusic(ARENAS[cfg.arena] ? ARENAS[cfg.arena].music : 0, 1);
     if (mode === 'online') {
       this.view = null;
-      net.on('snap', (m) => this.snaps.push({ at: performance.now(), s: m.s, ev: m.ev, fired: false }));
+      net.on('snap', (m) => {
+        this.snaps.push({ at: performance.now(), s: m.s, ev: m.ev, fired: false });
+        // a hidden tab doesn't render: don't let a backlog of stale frames (and their sounds) pile up
+        if (this.snaps.length > 90) this.snaps.splice(0, this.snaps.length - 30);
+      });
       // the match may have ended while the VS screen was showing
       if (app.pendingEnd) { const m = app.pendingEnd; app.pendingEnd = null; setTimeout(() => this.finishOnline(m), 0); }
     } else {

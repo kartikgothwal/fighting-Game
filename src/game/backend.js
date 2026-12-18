@@ -96,23 +96,31 @@ class OfflineBackend {
 }
 
 // Is the game server reachable right now?
-export async function serverReachable(timeout = 2500) {
+// 'ok' = game server up · 'absent' = this host has no game server (e.g. static Vercel site) · 'down' = no answer
+async function serverStatus(timeout = 2500) {
   try {
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), timeout);
     const r = await fetch(apiUrl('/api/health'), { signal: ctl.signal, cache: 'no-store' });
     clearTimeout(to);
-    return r.ok && !!(await r.json()).ok;
-  } catch { return false; }
+    if (!r.ok) return 'absent';
+    const j = await r.json().catch(() => null);
+    return j && j.ok ? 'ok' : 'absent';
+  } catch { return 'down'; }
 }
+export async function serverReachable(timeout = 2500) { return (await serverStatus(timeout)) === 'ok'; }
 
 export async function connectBackend() {
-  // retry a few times so a server that is just restarting doesn't drop the game into offline mode
+  // retry only while a server seems to be restarting; a static host answers at once and we go peer-to-peer
+  let st = 'down';
   for (let i = 0; i < 4; i++) {
-    if (await serverReachable()) { const b = new OnlineBackend(); await b.load(); return b; }
+    st = await serverStatus();
+    if (st === 'ok') { const b = new OnlineBackend(); await b.load(); return b; }
+    if (st === 'absent') break;
     await new Promise((r) => setTimeout(r, 1200));
   }
   const b = new OfflineBackend();
+  b.serverWasDown = st === 'down'; // a server exists but didn't answer: keep checking for it
   await b.load();
   return b;
 }

@@ -90,7 +90,7 @@ class App {
   app.ready = true;
   if (app.screen && app.screen.onReady) app.screen.onReady();
   // offline because the server was down at load: when it comes back, switch to online (never mid-match)
-  if (!backend.online) {
+  if (!backend.online && backend.serverWasDown) {
     const poll = setInterval(async () => {
       if (app.session || !(await serverReachable())) return;
       clearInterval(poll);

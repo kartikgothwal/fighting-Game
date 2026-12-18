@@ -420,7 +420,7 @@ export class Renderer3D {
     for (const v of this.views) {
       const h = v.home;
       const age = t - v.introStart;
-      const fake = { slot: v.slot, id: v.def.id, x: h.x, y: 0, z: h.z, fx: h.fx, fz: h.fz, st: age < 1.6 && !s.menu ? 'intro' : v.anim === 'win' ? 'win' : 'idle', stf: 0, guard: 0, walking: 0, crouch: false };
+      const fake = { slot: v.slot, id: v.def.id, x: h.x, y: 0, z: h.z, fx: h.fx, fz: h.fz, st: v.anim === 'win' ? 'win' : 'idle', stf: 0, guard: 0, walking: 0, crouch: false };
       v.apply(fake, t, dt, { introT: age * 0.75, victory: v.victory });
       v.updateEnds();
       if (s.menu) {

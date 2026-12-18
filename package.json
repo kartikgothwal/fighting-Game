@@ -2,7 +2,7 @@
   "name": "sole-fighters",
   "version": "1.0.0",
   "private": true,
-  "description": "Asian Footwears: Sole Fighters — 3D sneaker fighting game",
+  "description": "Asian Footwears: Sole Fighters \u2014 3D sneaker fighting game",
   "type": "module",
   "scripts": {
     "dev": "node server/index.js --dev",
@@ -16,5 +16,8 @@
   },
   "devDependencies": {
     "vite": "5.4.10"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

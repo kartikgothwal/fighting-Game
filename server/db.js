@@ -1,25 +1,27 @@
-// Tiny JSON-file database (profiles, auth tokens, leaderboard events).
-// Swap this module for Supabase/Postgres in production — the service only uses this interface.
+// Tiny store for profiles, auth tokens and leaderboard events.
+// Default: memory only (no database needed — everything resets when the server restarts).
+// Optional: pass a file path (DB_FILE env) to keep data on disk between restarts.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export function createFileDb(file) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+export function createFileDb(file = null) {
+  if (file) fs.mkdirSync(path.dirname(file), { recursive: true });
   let data = { profiles: {}, tokens: {}, events: [] };
-  if (fs.existsSync(file)) {
+  if (file && fs.existsSync(file)) {
     try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { console.error('DB read failed, starting fresh', e); }
   }
   let dirty = false;
   let timer = null;
   function flush() {
-    if (!dirty) return;
+    if (!file || !dirty) return;
     dirty = false;
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(data));
     fs.renameSync(tmp, file);
   }
   function mark() {
+    if (!file) return;
     dirty = true;
     if (!timer) timer = setTimeout(() => { timer = null; flush(); }, 300);
   }

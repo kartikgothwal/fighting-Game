@@ -1,4 +1,5 @@
 // WebSocket client for online rooms, matchmaking and authoritative matches.
+import { wsUrl } from './config.js';
 export class Net {
   constructor(token) {
     this.token = token;
@@ -12,8 +13,7 @@ export class Net {
   emit(t, m) { const h = this.handlers.get(t); if (h) h(m); const any = this.handlers.get('*'); if (any) any(m); }
   connect() {
     return new Promise((resolve, reject) => {
-      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      const ws = new WebSocket(wsUrl());
       this.ws = ws;
       let opened = false;
       ws.onopen = () => { opened = true; this.send({ t: 'hello', token: this.token }); };

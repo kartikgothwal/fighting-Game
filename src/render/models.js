@@ -340,13 +340,13 @@ export function buildFighter(fid, { skin = 'og', outfit = 'base', boss = false, 
   // ---- torso (pelvis to neck) ----
   // [y, rx, rzF, rzB]
   const TM = [
-    [1.68, 0.04, 0.04, 0.04], [1.62, 0.05, 0.048, 0.05], [1.56, 0.056, 0.054, 0.058], [1.515, 0.1, 0.06, 0.07],
+    [1.68, 0.04, 0.04, 0.04], [1.62, 0.046, 0.045, 0.047], [1.56, 0.052, 0.05, 0.054], [1.515, 0.1, 0.06, 0.07],
     [1.485, 0.165, 0.082, 0.085], [1.44, 0.188, 0.108, 0.1], [1.37, 0.186, 0.122, 0.104], [1.29, 0.172, 0.118, 0.1],
     [1.2, 0.156, 0.108, 0.094], [1.12, 0.146, 0.1, 0.09], [1.04, 0.152, 0.1, 0.095], [0.98, 0.165, 0.098, 0.108],
     [0.92, 0.168, 0.092, 0.112], [0.87, 0.14, 0.078, 0.092], [0.845, 0.075, 0.05, 0.05], [0.835, 0.02, 0.02, 0.02],
   ];
   const TF = [
-    [1.68, 0.036, 0.036, 0.036], [1.62, 0.045, 0.044, 0.046], [1.56, 0.05, 0.05, 0.053], [1.515, 0.09, 0.055, 0.063],
+    [1.68, 0.034, 0.034, 0.034], [1.62, 0.04, 0.039, 0.041], [1.56, 0.045, 0.044, 0.048], [1.515, 0.09, 0.055, 0.063],
     [1.485, 0.145, 0.076, 0.078], [1.44, 0.165, 0.1, 0.09], [1.37, 0.16, 0.11, 0.094], [1.29, 0.148, 0.104, 0.09],
     [1.2, 0.13, 0.092, 0.084], [1.12, 0.122, 0.085, 0.08], [1.04, 0.145, 0.092, 0.094], [0.98, 0.17, 0.095, 0.112],
     [0.92, 0.172, 0.09, 0.116], [0.87, 0.142, 0.078, 0.094], [0.845, 0.075, 0.05, 0.05], [0.835, 0.02, 0.02, 0.02],
@@ -421,7 +421,7 @@ export function buildFighter(fid, { skin = 'og', outfit = 'base', boss = false, 
   for (const p of parts) p.bind(skeleton, p.matrixWorld);
 
   // ---- head ----
-  buildHead(look, head, { skinM, hairM, trimM, goldM, colors, fem });
+  allMats.push(buildHead(look, head, { skinM, hairM, trimM, goldM, colors, fem }));
 
   // ---- hands (fingerless fight gloves) ----
   for (const s of ['l', 'r']) {
@@ -511,8 +511,11 @@ export function buildFighter(fid, { skin = 'og', outfit = 'base', boss = false, 
 const HEAD_C = new THREE.Vector3(0, 0.088, 0.01);
 const HR = { x: 0.077, y: 0.118, z: 0.097 };
 
-function sculptHead() {
-  const geo = new THREE.SphereGeometry(1, 72, 54);
+// Head mesh. `face` = carve the facial features (nose, lips, sockets...) into the surface; the hair
+// shells use a lighter, featureless version. Directions (unit sphere) drive every feature, so the
+// same function also paints skin-tone variation into vertex colours.
+function sculptHead({ face = true, segW = 72, segH = 54 } = {}) {
+  const geo = new THREE.SphereGeometry(1, segW, segH);
   const p = geo.attributes.position;
   const dirs = [];
   for (let i = 0; i < p.count; i++) {
@@ -527,24 +530,75 @@ function sculptHead() {
       z *= nz < 0 ? 1 - 0.5 * t : 1 - 0.1 * t;
     }
     const front = Math.max(0, nz);
+    const ax = Math.abs(nx);
     // flatter face plane
     z *= 1 - 0.07 * front * front * (1 - Math.abs(ny));
     // brow ridge
-    z += 0.006 * gauss(ny - 0.26, 0.09) * gauss(nx, 0.5) * Math.pow(front, 4);
-    // eye sockets
-    z -= 0.007 * gauss(Math.abs(nx) - 0.36, 0.13) * gauss(ny - 0.1, 0.09) * Math.pow(front, 2);
-    // cheekbones
-    x += Math.sign(nx) * 0.005 * gauss(Math.abs(nx) - 0.62, 0.15) * gauss(ny + 0.05, 0.14) * front;
+    z += 0.007 * gauss(ny - 0.27, 0.08) * gauss(nx, 0.5) * Math.pow(front, 4);
+    // eye sockets (deeper, so the eyes sit inside the head)
+    z -= 0.011 * gauss(ax - 0.4, 0.15) * gauss(ny - 0.12, 0.1) * Math.pow(front, 2);
+    // cheekbones (forward and out)
+    x += Math.sign(nx) * 0.006 * gauss(ax - 0.62, 0.15) * gauss(ny + 0.08, 0.13) * front;
+    z += 0.004 * gauss(ax - 0.5, 0.14) * gauss(ny + 0.1, 0.1) * front;
+    // jawline: a defined angle below the ear, slimmer cheeks above it
+    x += Math.sign(nx) * 0.004 * gauss(ny + 0.62, 0.1) * gauss(nz - 0.1, 0.45);
+    x -= Math.sign(nx) * 0.003 * gauss(ny + 0.35, 0.1) * gauss(ax - 0.7, 0.2) * front;
     // muzzle / mouth area slightly forward
     z += 0.003 * gauss(nx, 0.32) * gauss(ny + 0.45, 0.17) * front;
     // chin
-    z += 0.006 * gauss(nx, 0.25) * gauss(ny + 0.82, 0.12) * front;
+    z += 0.007 * gauss(nx, 0.22) * gauss(ny + 0.8, 0.1) * front;
+    if (face && front > 0.2) {
+      const fk = smooth((front - 0.2) / 0.3);
+      // nose: bridge between the eyes down to a rounded tip, widening toward the nostrils
+      const t = Math.max(0, Math.min(1, (0.14 - ny) / 0.34));
+      const w = 0.055 + 0.065 * t;
+      let nose = 0;
+      if (ny > -0.215) nose = (0.002 + 0.017 * Math.pow(t, 1.5)) * Math.exp(-((nx / w) ** 2) * 1.6) * smooth((0.2 - ny) / 0.1);
+      else nose = 0.02 * gauss(ny + 0.215, 0.032) * Math.exp(-((nx / 0.11) ** 2) * 1.6);
+      nose += 0.006 * gauss(ax - 0.12, 0.045) * gauss(ny + 0.215, 0.045); // nostril wings
+      nose -= 0.0035 * gauss(ax - 0.075, 0.03) * gauss(ny + 0.262, 0.02); // nostrils
+      // philtrum ridges + groove
+      const phil = 0.0005 * gauss(ax - 0.045, 0.025) * gauss(ny + 0.35, 0.05);
+      // lips
+      const upper = 0.0032 * gauss(ny + 0.428, 0.032) * gauss(nx, 0.2);
+      const lower = 0.0038 * gauss(ny + 0.505, 0.036) * gauss(nx, 0.17);
+      const line = -0.002 * gauss(ny + 0.464, 0.014) * gauss(nx, 0.2);
+      const corners = -0.001 * gauss(ax - 0.24, 0.04) * gauss(ny + 0.46, 0.04);
+      // smile lines from the nose wings to the mouth corners
+      const fold = -0.0004 * gauss(ax - (0.17 + (-(ny) - 0.22) * 0.42), 0.05) * (ny < -0.22 && ny > -0.45 ? 1 : 0);
+      // upper eyelid crease
+      const crease = -0.0015 * gauss(ax - 0.4, 0.12) * gauss(ny - 0.2, 0.025);
+      z += (nose + phil + upper + lower + line + corners + fold + crease) * fk;
+    }
     // narrow the neck end
     if (ny < -0.86) { x *= 0.85; z *= 0.85; }
     p.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
   return { geo, dirs };
+}
+
+// Natural skin-tone variation painted into vertex colours: warmer lips, cheeks and nose,
+// darker around the eyes and under the jaw (soft fake occlusion).
+function paintSkin(geo, dirs, skinHex, fem) {
+  const base = new THREE.Color(skinHex);
+  const lip = base.clone().lerp(new THREE.Color(fem ? '#b24a55' : '#93473f'), fem ? 0.5 : 0.35).multiplyScalar(0.92);
+  const blush = base.clone().lerp(new THREE.Color('#d0675c'), 1);
+  const cols = new Float32Array(dirs.length * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < dirs.length; i++) {
+    const [nx, ny, nz] = dirs[i];
+    const ax = Math.abs(nx), front = Math.max(0, nz);
+    c.copy(base);
+    c.lerp(blush, (0.14 * gauss(ax - 0.52, 0.16) * gauss(ny + 0.16, 0.12) + 0.1 * gauss(nx, 0.1) * gauss(ny + 0.2, 0.06)) * front);
+    const lipK = Math.max(gauss(ny + 0.425, 0.028) * gauss(nx, 0.19), gauss(ny + 0.505, 0.032) * gauss(nx, 0.16)) * smooth(front * 3);
+    c.lerp(lip, Math.min(1, lipK * 1.15));
+    c.multiplyScalar(1 - 0.14 * gauss(ax - 0.4, 0.13) * gauss(ny - 0.15, 0.07) * front); // around the eyes
+    c.multiplyScalar(1 - 0.12 * smooth((-ny - 0.7) / 0.25)); // under the jaw
+    c.multiplyScalar(1 - 0.04 * smooth(-nz)); // back of the head a touch darker
+    cols.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
 }
 
 function faceSurface(geo, x, y) {
@@ -581,27 +635,44 @@ function shell(base, dirs, keep, inflate) {
 
 function hairlineY(nx, nz) {
   let line = -0.52 + 1.2 * smooth((nz + 0.3) / 0.95);
-  if (Math.abs(nx) > 0.72 && nz > -0.4) line = Math.max(line, 0.12);
+  // sideburn/temple: lift the line smoothly at the sides instead of a hard step (no gaps)
+  line = Math.max(line, line + (0.12 - line) * smooth((Math.abs(nx) - 0.62) / 0.16) * (nz > -0.4 ? 1 : 0));
   return line;
 }
-function hairline(nx, ny, nz) { return ny > hairlineY(nx, nz); }
-// thinner hair toward the hairline so it blends into the scalp instead of ending in a hard lip
-const taper = (f) => (nx, ny, nz) => (typeof f === 'function' ? f(nx, ny, nz) : f) * (0.02 + 0.98 * smooth((ny - hairlineY(nx, nz)) / 0.22));
+// keep a margin of triangles below the hairline: the shell dips under the skin there, so the
+// visible hairline is the smooth curve where hair meets skin (not a jagged triangle edge)
+function hairline(nx, ny, nz) { return ny > hairlineY(nx, nz) - 0.2; }
+// hair thins toward the hairline, then sinks just below the scalp
+const taper = (f) => (nx, ny, nz) => {
+  const base = typeof f === 'function' ? f(nx, ny, nz) : f;
+  const k = ny - hairlineY(nx, nz);
+  if (k >= 0) return base * (0.12 + 0.88 * smooth(k / 0.2));
+  return base * 0.12 * Math.max(0, 1 + k / 0.03) - 0.008 * smooth(-k / 0.04);
+};
 
 function buildHead(look, headBone, { skinM, hairM, trimM, goldM, colors, fem }) {
   const g = new THREE.Group();
   g.position.copy(HEAD_C);
+  g.scale.setScalar(1.07); // slightly larger head reads more natural against the shoulders
   headBone.add(g);
-  const base = sculptHead();
-  const skull = mesh(base.geo, skinM, 0, 0, 0, g);
+  const face = sculptHead({ face: true, segW: 176, segH: 128 });
+  paintSkin(face.geo, face.dirs, look.skin, fem);
+  const headM = skinM.clone();
+  headM.color = new THREE.Color('#ffffff');
+  headM.vertexColors = true;
+  headM.sheenColor = new THREE.Color(look.skin).lerp(new THREE.Color('#ffcfb0'), 0.6);
+  const skull = mesh(face.geo, headM, 0, 0, 0, g);
   skull.receiveShadow = true;
-  const fz = (x, y) => faceSurface(base.geo, x, y);
+  const base = sculptHead({ face: false }); // lighter featureless copy for hair shells
+  const fz = (x, y) => faceSurface(face.geo, x, y);
   const skin = new THREE.Color(look.skin);
   // eyes
   const scleraM = new THREE.MeshStandardMaterial({ color: '#f1ece4', roughness: 0.25 });
   const irisM = new THREE.MeshPhysicalMaterial({ color: '#3a2414', roughness: 0.1, clearcoat: 1 });
   const pupilM = new THREE.MeshStandardMaterial({ color: '#050505', roughness: 0.1 });
-  const lidM = skinM;
+  const lidM = skinM.clone();
+  lidM.color = new THREE.Color(look.skin).multiplyScalar(0.9);
+  const lashM = new THREE.MeshStandardMaterial({ color: '#141010', roughness: 0.7 });
   const browM = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.hairColor === '#ff2bd6' ? '#2a1a20' : look.hairColor).multiplyScalar(0.9), roughness: 0.8 });
   for (const sx of [-1, 1]) {
     const ex = sx * 0.032, ey = 0.014;
@@ -609,36 +680,45 @@ function buildHead(look, headBone, { skinM, hairM, trimM, goldM, colors, fem }) 
     mesh(new THREE.SphereGeometry(0.0125, 16, 12), scleraM, ex, ey, ez, g).castShadow = false;
     mesh(new THREE.SphereGeometry(0.0068, 14, 10), irisM, ex, ey, ez + 0.0082, g).castShadow = false;
     mesh(new THREE.SphereGeometry(0.0034, 10, 8), pupilM, ex, ey, ez + 0.0118, g).castShadow = false;
-    const lid = mesh(new THREE.SphereGeometry(0.0137, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), lidM, ex, ey, ez, g);
-    lid.rotation.x = 0.55; lid.castShadow = false;
-    const low = mesh(new THREE.SphereGeometry(0.0133, 16, 6, 0, Math.PI * 2, Math.PI * 0.78, Math.PI * 0.22), lidM, ex, ey, ez, g);
+    const lid = mesh(new THREE.SphereGeometry(0.0137, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), lidM, ex, ey, ez, g);
+    lid.rotation.x = 0.5; lid.castShadow = false;
+    const low = mesh(new THREE.SphereGeometry(0.0133, 18, 6, 0, Math.PI * 2, Math.PI * 0.7, Math.PI * 0.3), lidM, ex, ey, ez, g);
     low.rotation.x = 0.2; low.castShadow = false;
-    const brow = mesh(new RoundedBoxGeometry(0.03, fem ? 0.0045 : 0.0065, 0.008, 2, 0.002), browM, sx * 0.034, 0.04, fz(sx * 0.034, 0.04) + 0.001, g);
-    brow.rotation.z = sx * (fem ? 0.14 : 0.08); brow.rotation.y = sx * 0.25; brow.castShadow = false;
+    // upper lash line: thin dark arc along the lid edge
+    const lash = mesh(new THREE.TorusGeometry(0.0128, fem ? 0.0011 : 0.0008, 4, 18, Math.PI * 0.8), lashM, ex, ey + 0.0015, ez + 0.002, g);
+    lash.rotation.z = Math.PI * 0.1; lash.rotation.x = -0.35; lash.castShadow = false;
+    // arched brow: a thin tapered arc hugging the brow ridge
+    const arc = new THREE.TorusGeometry(0.03, fem ? 0.0026 : 0.0042, 5, 16, 0.95);
+    const ap = arc.attributes.position;
+    for (let i = 0; i < ap.count; i++) { // taper toward the outer end, flatten against the skin
+      const ang = Math.atan2(ap.getY(i), ap.getX(i));
+      const k = 0.55 + 0.45 * Math.min(1, Math.max(0, (ang - 0.05) / 0.9));
+      const cx = Math.cos(ang) * 0.03, cy = Math.sin(ang) * 0.03;
+      ap.setXYZ(i, cx + (ap.getX(i) - cx) * k, cy + (ap.getY(i) - cy) * k, ap.getZ(i) * 0.5);
+    }
+    arc.computeVertexNormals();
+    const by = 0.036;
+    // arc centre rotated so its middle is the top of the arch; thick end toward the nose
+    const bg = new THREE.Group();
+    bg.position.set(sx * 0.034, by, fz(sx * 0.034, by) + 0.0015);
+    bg.rotation.y = sx * 0.22;
+    bg.scale.x = sx; // mirror for the left brow
+    g.add(bg);
+    const brow = new THREE.Mesh(arc, browM);
+    brow.rotation.z = Math.PI / 2 - 0.475;
+    brow.position.set(0, -0.03, 0);
+    bg.add(brow);
+    brow.castShadow = false;
     // ears
     const ear = mesh(new THREE.SphereGeometry(0.027, 14, 10), skinM, sx * HR.x * 0.97, 0.0, -0.012, g);
     ear.scale.set(0.32, 1, 0.62); ear.rotation.y = sx * 0.35;
     const inner = mesh(new THREE.SphereGeometry(0.016, 10, 8), new THREE.MeshStandardMaterial({ color: skin.clone().multiplyScalar(0.72), roughness: 0.6 }), sx * (HR.x * 0.97 + 0.004), 0.0, -0.008, g);
     inner.scale.set(0.2, 1, 0.55); inner.castShadow = false;
   }
-  // nose
-  const noseZ = fz(0, -0.024);
-  const bridge = mesh(new THREE.CapsuleGeometry(0.0058, 0.02, 4, 10), skinM, 0, -0.006, fz(0, -0.006) - 0.0015, g);
-  bridge.rotation.x = -0.32;
-  const tip = mesh(new THREE.SphereGeometry(0.0098, 14, 10), skinM, 0, -0.026, noseZ + 0.0055, g);
-  tip.scale.set(1.15, 0.9, 0.9);
-  for (const sx of [-1, 1]) { const w = mesh(new THREE.SphereGeometry(0.0068, 10, 8), skinM, sx * 0.0105, -0.03, noseZ + 0.0, g); w.scale.set(1, 0.8, 0.85); }
-  // lips
-  const lipM = new THREE.MeshStandardMaterial({ color: skin.clone().lerp(new THREE.Color(fem ? '#b8434f' : '#8a3e3a'), fem ? 0.45 : 0.3).multiplyScalar(0.85), roughness: 0.38 });
-  const mz = fz(0, -0.058);
-  const ul = mesh(new THREE.CapsuleGeometry(0.0036, 0.024, 4, 10), lipM, 0, -0.054, mz - 0.0022, g);
-  ul.rotation.z = Math.PI / 2; ul.scale.set(1, 0.8, 0.7);
-  const ll = mesh(new THREE.CapsuleGeometry(fem ? 0.0046 : 0.0042, 0.02, 4, 10), lipM, 0, -0.0615, mz - 0.0026, g);
-  ll.rotation.z = Math.PI / 2; ll.scale.set(1, 0.85, 0.7);
   // ---- hair ----
   const dirs = base.dirs;
   const h = look.hair;
-  const shellM = (m) => { const c = m.clone(); c.polygonOffset = true; c.polygonOffsetFactor = -2; c.polygonOffsetUnits = -2; return c; };
+  const shellM = (m) => { const c = m.clone(); c.polygonOffset = true; c.polygonOffsetFactor = -0.3; c.polygonOffsetUnits = -1; return c; };
   const addShell = (keep, inflate, m = hairM) => { const s = mesh(shell(base, dirs, keep, inflate), shellM(m), 0, 0, 0, g); s.castShadow = true; return s; };
   if (h === 'flat') {
     addShell(hairline, taper((nx, ny) => 0.006 + Math.max(0, ny - 0.4) * 0.045));
@@ -705,6 +785,7 @@ function buildHead(look, headBone, { skinM, hairM, trimM, goldM, colors, fem }) 
     for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2; mesh(new THREE.ConeGeometry(0.011, 0.04, 6), goldM, Math.cos(a) * 0.07, 0.137, Math.sin(a) * 0.07 - 0.008, g); }
     mesh(new THREE.SphereGeometry(0.008, 10, 8), new THREE.MeshStandardMaterial({ color: '#c4161c', roughness: 0.1, metalness: 0.2 }), 0, 0.1, 0.07, g);
   }
+  return headM;
 }
 
 // Small display sneaker for shelves.

@@ -3,8 +3,16 @@
 // localStorage — progress stays on this device and never reaches leaderboards.
 import { createService } from '../../shared/service.js';
 import { publicProfile, unlockAll } from '../../shared/progression.js';
+import { apiUrl } from './config.js';
 
 const TOKEN_KEY = 'sf_token';
+const NAME_KEY = 'sf_name';
+// guest name: the one you picked last time, or a random one
+function guestName() {
+  try { const n = localStorage.getItem(NAME_KEY); if (n && /^[A-Za-z0-9_\- ]{3,16}$/.test(n)) return n; } catch { /* storage blocked */ }
+  return 'Player' + String(Math.floor(1000 + Math.random() * 9000));
+}
+function rememberName(n) { try { localStorage.setItem(NAME_KEY, n); } catch { /* storage blocked */ } }
 const OFFLINE_KEY = 'sf_offline_db_v1';
 
 function rid() {
@@ -15,23 +23,27 @@ function rid() {
 class OnlineBackend {
   constructor() { this.online = true; this.token = localStorage.getItem(TOKEN_KEY); this.profile = null; }
   async req(method, path, body) {
-    const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(apiUrl(path), { method, headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}) }, body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(j.error || 'Request failed'); e.status = r.status; throw e; }
     return j;
   }
   async load() {
-    if (!this.token) return null;
-    try { this.profile = (await this.req('GET', '/api/profile')).profile; return this.profile; }
-    catch (e) { if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); this.token = null; } return null; }
+    if (this.token) {
+      try { this.profile = (await this.req('GET', '/api/profile')).profile; return this.profile; }
+      catch (e) { if (e.status === 401) { localStorage.removeItem(TOKEN_KEY); this.token = null; } }
+    }
+    // no sign-up: play straight away as a guest (the server keeps guests in memory only)
+    try { return await this.register(guestName()); } catch { return null; }
   }
   async register(username) {
     const j = await this.req('POST', '/api/register', { username });
     this.token = j.token; localStorage.setItem(TOKEN_KEY, j.token);
     this.profile = j.profile;
+    rememberName(j.profile.username);
     return j.profile;
   }
-  async rename(username) { this.profile = (await this.req('POST', '/api/rename', { username })).profile; return this.profile; }
+  async rename(username) { this.profile = (await this.req('POST', '/api/rename', { username })).profile; rememberName(this.profile.username); return this.profile; }
   async select(sel) { this.profile = (await this.req('POST', '/api/select', sel)).profile; return this.profile; }
   async buy(itemId) { const j = await this.req('POST', '/api/buy', { itemId }); this.profile = j.profile; return j; }
   async customize(fighter, custom) { this.profile = (await this.req('POST', '/api/customize', { fighter, custom })).profile; return this.profile; }
@@ -64,6 +76,7 @@ class OfflineBackend {
     const id = this.data.current;
     this.raw = id ? unlockAll(this.data.profiles[id]) : null;
     this.profile = this.raw ? publicProfile(this.raw) : null;
+    if (!this.profile) await this.register(guestName());
     return this.profile;
   }
   async register(username) {
@@ -87,7 +100,7 @@ export async function serverReachable(timeout = 2500) {
   try {
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), timeout);
-    const r = await fetch('/api/health', { signal: ctl.signal, cache: 'no-store' });
+    const r = await fetch(apiUrl('/api/health'), { signal: ctl.signal, cache: 'no-store' });
     clearTimeout(to);
     return r.ok && !!(await r.json()).ok;
   } catch { return false; }

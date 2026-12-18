@@ -1,0 +1,18 @@
+# Render blueprint for the Sole Fighters game server (API + WebSocket matches).
+# Vercel can't run this server (it needs a long-running process for live matches),
+# so it runs here, and the Vercel page points at it with VITE_SERVER_URL.
+# No database: rooms and guest players live in memory and reset when the server restarts.
+services:
+  - type: web
+    name: sole-fighters-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # optional: only allow your Vercel page, e.g. https://your-game.vercel.app
+      - key: ALLOWED_ORIGINS
+        sync: false

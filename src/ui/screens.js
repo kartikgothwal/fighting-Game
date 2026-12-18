@@ -72,7 +72,7 @@ function topbar(app, back = 'menu') {
   return `<header class="topbar">
     ${back ? `<button class="btn ghost back" data-back data-nav>◀ BACK</button>` : '<span></span>'}
     <div class="tb-brand">${brandMark('sm')} <b>SOLE FIGHTERS</b></div>
-    <div class="tb-right">${p ? `<span class="tb-name">${h(p.username)}</span><span class="tb-lvl">LV ${p.level}</span><span class="coins">◎ ${p.coins}</span>` : ''}${mode}</div>
+    <div class="tb-right">${p ? `<span class="tb-name">${h(p.username)}</span>` : ''}${mode}</div>
   </header>`;
 }
 function bindBack(app, root, back = 'menu', params) {
@@ -149,28 +149,19 @@ function menu(app) {
   const f = FIGHTERS[fid];
   const pos = careerPosition(p.careerIndex);
   const stageName = pos.stage < CAREER.length ? CAREER[pos.stage].name : 'ENCORE';
-  const day = dayKey(Date.now());
-  const daily = dailyFor(day);
-  const prog = p.daily && p.daily.day === day ? p.daily : { progress: {}, claimed: [] };
   root.innerHTML = `${topbar(app, null)}
-  <div class="menu">
+  <div class="menu simple">
     <nav class="menu-list">
       <div class="menu-logo">${brandMark('md')}<h1 class="game-title sm"><span class="t1">SOLE</span><span class="t2">FIGHTERS</span></h1></div>
-      <button class="menu-btn big" data-go="career" data-nav><b>CAREER</b><small>${h(stageName)} · fight ${Math.min(p.careerIndex + 1, CAREER_TOTAL)}/${CAREER_TOTAL}</small></button>
-      <button class="menu-btn" data-go="online" data-nav><b>ONLINE BRAWL</b><small>Rooms for any number of players · join by code · ranked 1v1</small></button>
-      <button class="menu-btn" data-go="bots" data-nav><b>BRAWL VS BOTS</b><small>Free-for-all against up to 7 AI fighters</small></button>
-      <button class="menu-btn" data-go="local" data-nav><b>LOCAL VERSUS</b><small>2 players on this device (keyboard / gamepads)</small></button>
+      <form class="name-edit" title="Your name in online rooms"><span>PLAYING AS</span><input name="u" value="${h(p.username)}" maxlength="16" autocomplete="off"><button class="btn sm" data-nav>SAVE</button></form>
+      <button class="menu-btn big" data-go="online" data-nav><b>PLAY ONLINE</b><small>Create a room in one tap · share the code · any number of friends</small></button>
+      <button class="menu-btn" data-go="bots" data-nav><b>BRAWL VS BOTS</b><small>You against up to 7 computer fighters</small></button>
+      <button class="menu-btn" data-go="career" data-nav><b>CAREER</b><small>${h(stageName)} · fight ${Math.min(p.careerIndex + 1, CAREER_TOTAL)}/${CAREER_TOTAL}</small></button>
+      <button class="menu-btn" data-go="local" data-nav><b>2 PLAYERS</b><small>Two players on one keyboard or two gamepads</small></button>
       <div class="menu-row">
+        <button class="menu-btn sm" data-go="howto" data-nav>CONTROLS</button>
         <button class="menu-btn sm" data-go="garage" data-nav>CUSTOMISE</button>
-        <button class="menu-btn sm" data-go="training" data-nav>TRAINING</button>
-        <button class="menu-btn sm" data-go="collection" data-nav>COLLECTION</button>
-      </div>
-      <div class="menu-row">
-        <button class="menu-btn sm" data-go="profile" data-nav>PROFILE</button>
-        <button class="menu-btn sm" data-go="leaderboards" data-nav>RANKINGS</button>
-      </div>
-      <div class="menu-row">
-        <button class="menu-btn sm" data-go="howto" data-nav>HOW TO PLAY</button>
+        <button class="menu-btn sm" data-go="training" data-nav>PRACTICE</button>
         <button class="menu-btn sm" data-go="settings" data-nav>SETTINGS</button>
       </div>
     </nav>
@@ -181,13 +172,11 @@ function menu(app) {
         <div class="muted">${h(f.style)}</div>
         <div class="feature-shoe">${sneakerSVG(skinColors(fid, selSkin(p, fid)), f.sneaker.style, 170)}<span>${h(f.sneaker.name)}</span></div>
       </div>
-      <div class="card">
-        <div class="eyebrow">DAILY CHALLENGES · ${day}</div>
-        ${daily.map((c) => { const v = prog.progress[c.id] || 0; const done = prog.claimed.includes(c.id); return `<div class="daily ${done ? 'done' : ''}"><span>${h(c.text)}</span><span class="daily-r">${done ? '✓' : `${v}/${c.goal}`} · ◎${c.coins}</span><div class="bar"><i style="width:${Math.min(100, (v / c.goal) * 100)}%"></i></div></div>`; }).join('')}
-      </div>
-      <div class="card pins-mini">
-        <div class="eyebrow">PINS ${p.pins.length}/${PINS.length}</div>
-        <div class="pin-row">${PINS.filter((x) => p.pins.includes(x.id)).slice(0, 8).map((x) => pinSVG(x, true, 40)).join('') || '<span class="muted">Win fights to earn sneaker pins</span>'}</div>
+      <div class="card keys">
+        <div class="eyebrow">CONTROLS</div>
+        <div><kbd>A</kbd><kbd>D</kbd> move · <kbd>W</kbd> jump · hold back = block</div>
+        <div><kbd>J</kbd> punch · <kbd>K</kbd> kick · <kbd>L</kbd> special</div>
+        <div><kbd>I</kbd> power · <kbd>Space</kbd> dodge</div>
       </div>
     </aside>
   </div>`;
@@ -203,6 +192,11 @@ function menu(app) {
       else app.go(g);
     };
   });
+  $(root, '.name-edit').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await app.backend.rename(e.target.u.value); sfx('coin'); app.toast('Name saved'); app.go('menu'); }
+    catch (err) { sfx('deny'); app.toast(h(err.message), 'err'); }
+  };
 }
 
 // ============================================================ CAREER
@@ -885,18 +879,14 @@ function online(app, params = {}) {
     if (!room) {
       root.innerHTML = `${topbar(app)}
       <div class="page online">
-        <div class="card"><h2>ONLINE BRAWL</h2><p class="muted">Every match runs on the game server: players only send inputs, and the server decides hits, results and rewards. Rooms take <b>any number of players</b> — everyone in the room fights at once, last one standing wins the round. Ranked rating: <b>${h(p.rank)} · ${p.rating}</b></p>
-          <div class="online-actions">
-            <button class="btn primary xl" data-brawl data-nav>PUBLIC BRAWL</button>
-            <button class="btn xl" data-create data-nav>CREATE PRIVATE ROOM</button>
-            <button class="btn xl" data-quick data-nav>${queueN >= 0 ? 'SEARCHING… (CANCEL)' : 'RANKED 1v1'}</button>
-            <form class="join"><input name="code" placeholder="ROOM CODE" maxlength="5" autocomplete="off"><button class="btn" data-nav>JOIN</button></form>
-          </div>
-          <p class="status muted">${queueN >= 0 ? `Waiting for an opponent… (${queueN} in queue)` : 'Public Brawl drops you into the busiest open room. Private rooms: share the code or invite link — friends can join any time, even mid-match (they watch until the next one).'}</p>
+        <div class="card play-online"><h2>PLAY ONLINE</h2>
+          <button class="btn primary xl" data-create data-nav>CREATE ROOM</button>
+          <form class="join big"><input name="code" placeholder="ENTER CODE" maxlength="5" autocomplete="off" autocapitalize="characters"><button class="btn xl" data-nav>JOIN</button></form>
+          <button class="btn" data-brawl data-nav>JUMP INTO ANY OPEN ROOM</button>
+          <p class="status muted">Create a room and send the code or link to your friends — any number of players, everyone fights at once.</p>
         </div>
       </div>`;
       bindBack(app, root, () => { leave(); app.go('menu'); });
-      $(root, '[data-quick]').onclick = () => { if (queueN >= 0) { app.net.send({ t: 'cancelQuick' }); } else { app.net.send({ t: 'quick' }); queueN = 0; render(); } };
       $(root, '[data-create]').onclick = () => app.net.send({ t: 'create' });
       $(root, '[data-brawl]').onclick = () => app.net.send({ t: 'brawl' });
       $(root, '.join').onsubmit = (e) => { e.preventDefault(); app.net.send({ t: 'join', code: e.target.code.value.trim().toUpperCase() }); };
@@ -918,8 +908,6 @@ function online(app, params = {}) {
       <div class="card room-pick">
         <div class="eyebrow">YOUR FIGHTER</div>
         <div class="roster mini">${ROSTER.map((f) => `<button class="tile ${me.sel.fighter === f.id ? 'sel' : ''}" data-f="${f.id}" style="--c:${skinColors(f.id, selSkin(p, f.id)).upper};--g:${skinColors(f.id, 'og').glow}"><span class="tile-badge">${h(initials(f.name))}</span><span class="tile-name">${h(f.name)}</span></button>`).join('')}</div>
-        <div class="chips">${FIGHTERS[me.sel.fighter].sneaker.colorways.map((cw) => `<button class="chip ${me.sel.skin === cw.id ? 'on' : ''}" data-skin="${cw.id}"><i style="background:linear-gradient(135deg,${cw.upper} 50%,${cw.accent} 50%)"></i>${h(cw.name)}</button>`).join('')}</div>
-        <div class="mv pwr" style="--c:${POWERS[me.sel.fighter].color}"><kbd>POWER</kbd><b>${h(POWERS[me.sel.fighter].name)}</b><span>${h(POWERS[me.sel.fighter].desc)}</span></div>
         <div class="eyebrow">ARENA ${me.host ? '(you pick)' : '(host picks)'}</div>
         <div class="chips">${Object.keys(ARENAS).map((a) => `<button class="chip ${room.arena === a ? 'on' : ''}" data-arena="${a}" ${me.host ? '' : 'disabled'}>${h(ARENAS[a].name)}</button>`).join('')}</div>
         ${room.state === 'match' ? '<p class="gold">A match is in progress — you will be in the next one.</p>'

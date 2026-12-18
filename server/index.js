@@ -19,7 +19,8 @@ const DEV = process.argv.includes('--dev');
 const PORT = Number(process.env.PORT || 5190);
 const ARENAS = ['flagship', 'market', 'factory', 'dome', 'throne'];
 
-const db = createFileDb(process.env.DB_FILE || path.join(ROOT, 'server', 'data', 'db.json'));
+// memory only unless DB_FILE is set: rooms and guest profiles simply reset on restart
+const db = createFileDb(process.env.DB_FILE || null);
 const service = createService(db, {
   randomId: () => crypto.randomUUID(),
   randomSeed: () => crypto.randomInt(0, 2 ** 31),
@@ -34,6 +35,20 @@ async function readBody(req, limit = 2_000_000) {
     req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('Bad JSON')); } });
     req.on('error', reject);
   });
+}
+// The page may be hosted elsewhere (e.g. Vercel) and call this server cross-origin.
+// Auth uses a Bearer token header (no cookies), so allowing other origins is safe.
+// Set ALLOWED_ORIGINS="https://your-game.vercel.app" to restrict it; default allows any origin.
+const ALLOWED = String(process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+function cors(req, res) {
+  const origin = req.headers.origin;
+  if (!origin) return;
+  if (ALLOWED.length && !ALLOWED.includes(origin)) return;
+  res.setHeader('Access-Control-Allow-Origin', ALLOWED.length ? origin : '*');
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Max-Age', '600');
 }
 function send(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -58,11 +73,14 @@ async function authed(req) {
 }
 
 async function api(req, res, url) {
+  cors(req, res);
+  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   try {
     const route = `${req.method} ${url.pathname}`;
     if (route === 'GET /api/health') return send(res, 200, { ok: true, online: true });
     if (route === 'POST /api/register') {
-      if (!rateOk(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many sign-ups, slow down' });
+      const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
+      if (!rateOk(ip, 30)) return send(res, 429, { error: 'Too many new players from this address, slow down' });
       const body = await readBody(req);
       const p = await service.register(body.username);
       const token = db.issueToken(p.id);
@@ -115,7 +133,7 @@ const server = http.createServer((req, res) => {
 // ---------------- online matches ----------------
 // Rooms hold any number of players. Everyone in a room fights at once (free-for-all brawl);
 // quick match pairs two players for a ranked 1v1. The server runs every match itself.
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient: (info) => !ALLOWED.length || !info.origin || ALLOWED.includes(info.origin) });
 const rooms = new Map();
 const queue = [];
 const conns = new Set();

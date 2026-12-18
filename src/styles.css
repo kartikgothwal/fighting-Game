@@ -469,3 +469,14 @@ span.chip { padding: 4px 10px; }
 .ctrl-hint kbd { margin-right: 4px; }
 .ctrl-hint.fade { opacity: 0; }
 @media (pointer: coarse) { .ctrl-hint { display: none; } }
+/* simple menu */
+.name-edit { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; }
+.name-edit span { font-size: 11px; letter-spacing: 2px; color: var(--muted); white-space: nowrap; }
+.name-edit input { flex: 1; min-width: 0; background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); color: var(--text); font-family: var(--display); font-size: 22px; letter-spacing: 2px; padding: 4px 10px; border-radius: 4px; }
+.menu.simple .menu-row { grid-template-columns: repeat(4, 1fr); }
+.card.keys div { margin: 6px 0; font-size: 14px; } .card.keys kbd { margin-right: 2px; }
+@media (max-width: 640px) { .menu.simple .menu-row { grid-template-columns: repeat(2, 1fr); } }
+.play-online { max-width: 520px; margin: 4vh auto 0; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+.play-online h2 { margin: 0 0 4px; }
+.join.big { display: flex; gap: 8px; }
+.join.big input { flex: 1; min-width: 0; font-family: var(--display); font-size: 30px; letter-spacing: 8px; text-align: center; text-transform: uppercase; background: rgba(0, 0, 0, 0.5); border: 2px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px; }

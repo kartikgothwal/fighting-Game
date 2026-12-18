@@ -31,6 +31,7 @@ const MOVE_DESC = {
   shadowstep: { s1: 'Counter stance: absorb a hit, vanish behind, strike.', s2: 'Invincible flank dash with a tracking strike.', s3: 'Teleport behind the opponent and strike.', ult: 'Thousand-shadow assault.' },
   goldenlegend: { s1: '5-hit championship string.', s2: 'Rising crescent launcher.', s3: 'Parry stance that answers with a palm strike.', ult: 'The Ultimate Sole: 11-hit title finisher.' },
   monsoon: { s1: 'Double spin: low then mid, tracks sidesteps.', s2: 'Rolling ground wave projectile (low).', s3: 'Invincible backflip launcher.', ult: '13-hit typhoon of kicks.' },
+  wyrm: { s1: 'Armored overhead greatsword cleave — block it standing.', s2: 'Breathes a fireball across the arena.', s3: 'Spinning low tail sweep that knocks down and hits downed foes.', ult: 'Greatsword barrage ending in an inferno.' },
   emperor: { s1: 'Armored throne charge with wall splat.', s2: 'Quake stomp + travelling shockwave (low).', s3: 'Long-reach tracking lace whip that pulls you in.', ult: 'Sole Dominion.' },
 };
 

@@ -11,6 +11,7 @@ import { LOOT, POWERS } from '../../shared/powers.js';
 import { buildFighter, buildSneaker, buildSneakerLow, skinColors } from './models.js';
 import { targetPose, lerpPose, JOINTS } from './anim.js';
 import { buildArena, ARENAS } from './arena.js';
+import { wyrmReady, createWyrmFighter } from './wyrm.js';
 import { kaykitReady, createKayKitFighter, clipNamed, impactOf, reachOf, crouchTime, attackClipName, ULT_CLIPS } from './kaykit.js';
 import { Particles, Rings, Shake } from './vfx.js';
 
@@ -23,8 +24,11 @@ const firstHitFrame = (m) => (m.hits && m.hits.length ? m.hits[0].at : m.grab ? 
 class FighterView {
   constructor(scene, f) {
     this.def = FIGHTERS[f.id];
-    this.kk = kaykitReady();
-    this.model = this.kk
+    const isWyrm = f.id === 'wyrm' && wyrmReady();
+    this.kk = kaykitReady() && !isWyrm && f.id !== 'wyrm';
+    this.model = isWyrm
+      ? createWyrmFighter({ colors: skinColors(f.id, f.skin), buildSneaker: buildSneakerLow })
+      : this.kk
       ? createKayKitFighter(f.id, { skin: f.skin, boss: f.boss, custom: f.custom, colors: skinColors(f.id, f.skin), buildSneaker: buildSneakerLow })
       : buildFighter(f.id, { skin: f.skin, outfit: f.outfit, boss: f.boss, custom: f.custom });
     this.actions = {};
@@ -49,7 +53,13 @@ class FighterView {
     this.pose = this.pose ? lerpPose(this.pose, target, k, this.pose) : target;
     const p = this.pose;
     const J = this.model.J;
-    for (const j of JOINTS) { const r = p[j]; J[j].rotation.set(r[0] * D2R, r[1] * D2R, r[2] * D2R); }
+    // heavy caped knight: damp hip/torso twist so the cape doesn't swing like a door; limbs stay full
+    const damp = this.model.wyrm ? { hips: 0.4, spine: 0.55, chest: 0.6 } : null;
+    for (const j of JOINTS) {
+      const r = p[j];
+      const k = damp && damp[j] !== undefined ? damp[j] : 1;
+      J[j].rotation.set(r[0] * D2R * k, r[1] * D2R * k, r[2] * D2R * k);
+    }
     const root = this.model.root;
     root.position.set(f.x, f.y, f.z);
     const wantYaw = Math.atan2(f.fx, f.fz);

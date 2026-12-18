@@ -259,6 +259,31 @@ export const ROSTER = [
       hits: [hit({ at: 16, len: 4, dmg: 7, level: 'mid', reach: 1.2, radius: 0.55, h: 1.1, ks: 60, bs: 18, kb: 0 })], cinematic: { hits: 9, every: 8, dmg: 4, final: 18 }, vfx: 'gold' }),
     victory: 'throne', aiCombos: [['LP', 'LP', 'HP'], ['HP', 'HK'], ['d+HP', 'w14', 'SP'], ['b+SP', 'w8', 'LP', 'LP', 'HP']],
   },
+  {
+    id: 'wyrm', name: 'INFERNAL WYRM', title: 'The Dragon Knight', style: 'Greatsword Juggernaut — Long Reach',
+    bio: 'A knight sealed inside dragon-forged armour. His greatsword out-reaches everyone, and his breath still burns.',
+    stats: { health: 112, attack: 92, defense: 74, speed: 52, special: 86 },
+    unlock: { type: 'default' },
+    sneaker: { name: 'AF NEMESIS', style: 'chunky', colorways: [
+      { id: 'og', name: 'Infernal', upper: '#121014', accent: '#c4161c', sole: '#1a1a1a', lace: '#ff3b1a', glow: '#ff2a0a' },
+      { id: 'ash', name: 'Ashen', upper: '#3a3a3e', accent: '#ff7a1a', sole: '#111', lace: '#ffb347', glow: '#ff7a1a', price: 400 },
+      { id: 'void', name: 'Void Scale', upper: '#0b0f1a', accent: '#8a2be2', sole: '#0b0b0b', lace: '#b06bff', glow: '#a066ff', price: 400 },
+    ] },
+    look: { skin: '#8a5a3a', hair: 'hood', hairColor: '#111111', top: 'suit', topColor: '#141216', trim: '#c4161c', pants: '#141216', build: { h: 1.08, w: 1.15 }, acc: 'mask', outfits: [{ id: 'base', topColor: '#141216', trim: '#c4161c', pants: '#141216' }] },
+    walk: 0.95,
+    normals: normals({ fs: 1.06, rs: 1.22, ds: 1.06, sig: { id: 'sig', name: 'Wyrmfang Cleave', at: 15, len: 4, rec: 22, dmg: 15, anim: 'hammer', kb: 0.16, kd: true, reach: 1.25 }, kick: { name: 'Scale Breaker', at: 15, dmg: 13, anim: 'axe' } }),
+    specials: {
+      s1: sp({ id: 's1', name: 'Dragon Cleave', input: 'SP', total: 50, cooldown: 210, anim: 'hammer', armor: [6, 18], move: [{ from: 4, to: 16, fwd: 0.07 }],
+        hits: [hit({ at: 18, len: 4, dmg: 17, level: 'over', reach: 1.35, radius: 0.5, h: 1.1, ks: 40, bs: 12, kb: 0.14, kd: true })], vfx: 'fire' }),
+      s2: sp({ id: 's2', name: 'Infernal Breath', input: 'f+SP', total: 46, cooldown: 230, anim: 'blast',
+        projectile: { at: 16, speed: 0.2, life: 70, hit: hit({ dmg: 12, level: 'mid', radius: 0.5, h: 1.2, ks: 28, bs: 12, kb: 0.08 }) }, vfx: 'fire' }),
+      s3: sp({ id: 's3', name: 'Tail Sweep', input: 'b+SP', total: 44, cooldown: 190, anim: 'bigsweep', spin: 360,
+        hits: [hit({ at: 14, len: 4, dmg: 12, level: 'low', reach: 1.4, radius: 0.55, h: 0.25, ks: 40, bs: 10, kb: 0.07, kd: true, otg: true })], vfx: 'fire' }),
+    },
+    ultimate: ult({ id: 'ult', name: 'NEMESIS INFERNO', total: 80, anim: 'ultslam', invuln: [1, 16], move: [{ from: 6, to: 16, fwd: 0.16 }],
+      hits: [hit({ at: 16, len: 4, dmg: 7, level: 'mid', reach: 1.3, radius: 0.55, h: 1.1, ks: 60, bs: 18, kb: 0 })], cinematic: { hits: 9, every: 8, dmg: 4, final: 19 }, vfx: 'fire' }),
+    victory: 'throne', aiCombos: [['LP', 'LP', 'HP'], ['HP', 'HK'], ['d+HP', 'w14', 'SP'], ['f+SP'], ['b+SP', 'w8', 'LP', 'HP']],
+  },
 ];
 
 export const FIGHTERS = Object.fromEntries(ROSTER.map((f) => [f.id, f]));

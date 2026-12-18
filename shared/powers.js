@@ -15,6 +15,7 @@ export const POWERS = {
   shadowstep:   { name: 'SOUL STEAL', desc: 'Hits heal you for 40% of their damage for 8s', color: '#a066ff', burst: { r: 2.0, dmg: 8 }, buff: { steal: 0.4 }, dur: 480 },
   goldenlegend: { name: 'LEGACY', desc: 'Heal 20% HP, +15% damage for 8s', color: '#f5f0e6', burst: { r: 2.0, dmg: 8 }, heal: 0.2, buff: { dmg: 1.15 }, dur: 480 },
   monsoon:      { name: 'TYPHOON', desc: 'Huge launching shockwave around you', color: '#4da3ff', burst: { r: 3.3, dmg: 16, launch: true }, buff: {}, dur: 0 },
+  wyrm:         { name: 'DRAGONFIRE', desc: 'Fiery shockwave, then +25% damage and 25% less damage taken for 7s', color: '#ff3b1a', burst: { r: 2.6, dmg: 12 }, buff: { dmg: 1.25, def: 0.75 }, dur: 420 },
   emperor:      { name: 'IMPERIAL DECREE', desc: 'Regenerate HP, take 30% less damage for 8s', color: '#ff4d2e', burst: { r: 2.4, dmg: 10 }, buff: { regen: 0.03, def: 0.7 }, dur: 480 },
 };
 

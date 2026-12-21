@@ -9,7 +9,7 @@ export const ROUNDS_TO_WIN = 2; // best of three
 export const MAX_ROUNDS = 3; // hard cap: never more than 3 rounds
 export const ARENA_RADIUS = 8.5;
 export const BODY_RADIUS = 0.36;
-export const PUSH_DIST = 0.78;
+export const PUSH_DIST = 0.9; // fighters' bodies (stylized models are wide) never overlap closer than this
 export const GRAVITY = 0.0125;
 export const STAND_HEIGHT = 1.8;
 export const CROUCH_HEIGHT = 1.05;
@@ -36,8 +36,11 @@ export const IN = {
   // simple controls: one punch and one kick button. Direction picks the move, mashing auto-combos.
   PUNCH: 1 << 15,
   KICK: 1 << 16,
+  // 360° movement: walk into the screen / toward the camera (combined with LEFT/RIGHT)
+  IN_: 1 << 17,
+  OUT: 1 << 18,
 };
-export const INPUT_MASK = 0x1ffff;
+export const INPUT_MASK = 0x7ffff;
 export const BUTTONS = IN.LP | IN.HP | IN.LK | IN.HK | IN.SP | IN.BL | IN.ULT | IN.DODGE | IN.SSU | IN.SSD | IN.CHARGE | IN.PUNCH | IN.KICK;
 
 // mulberry32 — integer only, fully deterministic across JS engines.

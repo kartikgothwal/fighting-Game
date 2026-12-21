@@ -31,6 +31,7 @@ const MOVE_DESC = {
   shadowstep: { s1: 'Counter stance: absorb a hit, vanish behind, strike.', s2: 'Invincible flank dash with a tracking strike.', s3: 'Teleport behind the opponent and strike.', ult: 'Thousand-shadow assault.' },
   goldenlegend: { s1: '5-hit championship string.', s2: 'Rising crescent launcher.', s3: 'Parry stance that answers with a palm strike.', ult: 'The Ultimate Sole: 11-hit title finisher.' },
   monsoon: { s1: 'Double spin: low then mid, tracks sidesteps.', s2: 'Rolling ground wave projectile (low).', s3: 'Invincible backflip launcher.', ult: '13-hit typhoon of kicks.' },
+  warrior: { s1: 'Five-hit dual-blade flurry that carries forward.', s2: 'Invincible lunging thrust that wall-splats.', s3: 'Rising crossed slash that launches.', ult: '12-hit blade storm.' },
   wyrm: { s1: 'Armored overhead greatsword cleave — block it standing.', s2: 'Breathes a fireball across the arena.', s3: 'Spinning low tail sweep that knocks down and hits downed foes.', ult: 'Greatsword barrage ending in an inferno.' },
   emperor: { s1: 'Armored throne charge with wall splat.', s2: 'Quake stomp + travelling shockwave (low).', s3: 'Long-reach tracking lace whip that pulls you in.', ult: 'Sole Dominion.' },
 };
@@ -38,8 +39,8 @@ const MOVE_DESC = {
 function initials(name) { return name.split(' ').map((w) => w[0]).join(''); }
 function selSkin(p, fid) { return (p && p.selected.skins[fid]) || 'og'; }
 function selOutfit(p, fid) { return (p && p.selected.outfits[fid]) || 'base'; }
-function owns(p, fid, skin) { return skin === 'og' || (p && p.items.includes(`shoe-${fid}-${skin}`)); }
-function ownsOutfit(p, fid, o) { return o === 'base' || (p && p.items.includes(`outfit-${fid}-${o}`)); }
+function owns() { return true; } // everything is unlocked
+function ownsOutfit() { return true; }
 function unlockText(f) {
   const u = f.unlock;
   if (u.type === 'career') return `Clear career stage ${u.stage + 1} (${CAREER[u.stage].name}) or buy for ${u.price} coins`;
@@ -94,7 +95,7 @@ function splash(app) {
     <h1 class="game-title"><span class="t1">SOLE</span><span class="t2">FIGHTERS</span></h1>
     <p class="tagline">THE ${h(BRAND.name.toUpperCase())} CHAMPIONSHIP</p>
     <div class="press">LOADING…</div>
-    <p class="legal">Fighter models &amp; animations: KayKit by Kay Lousberg (CC0). Original sneakers, music and arenas.</p>
+    <p class="legal">Fighter models: KayKit by Kay Lousberg (CC0) · “Warrior Toy” by 3dhdscan (CC BY 4.0, Sketchfab) · Infernal Wyrm (supplied). Original sneakers, music and arenas.</p>
   </div>`;
   app.r3d.showcase({ fighters: [{ id: 'streetking', skin: 'og' }, { id: 'velocity', skin: 'og' }], vs: true, orbit: 0.25 });
   let ready = false;
@@ -177,9 +178,9 @@ function menu(app) {
       </div>
       <div class="card keys">
         <div class="eyebrow">CONTROLS</div>
-        <div><kbd>A</kbd><kbd>D</kbd> move · <kbd>W</kbd> jump · hold back = block</div>
-        <div><kbd>J</kbd> punch · <kbd>K</kbd> kick · <kbd>L</kbd> special</div>
-        <div><kbd>I</kbd> power · <kbd>Space</kbd> dodge</div>
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move anywhere (360°) · move away = block</div>
+        <div><kbd>Space</kbd> jump · <kbd>Q</kbd> crouch · <kbd>Shift</kbd> dodge</div>
+        <div><kbd>J</kbd> punch · <kbd>K</kbd> kick · <kbd>L</kbd> special · <kbd>I</kbd> power</div>
       </div>
     </aside>
   </div>`;
@@ -512,12 +513,13 @@ function moveListHTML(fid) {
     ['PUNCH (mash)', `Jab → Jab → ${m.sig.name} — your signature combo`],
     ['KICK (mash)', `Toe Tap → ${m.kickfin.name}`],
     ['→ + PUNCH / KICK', 'Stride Punch · Roundhouse'],
-    ['↓ + PUNCH / KICK', 'Sole Launcher (sends them flying) · Floor Sweep (knockdown)'],
+    ['Crouch + PUNCH / KICK', 'Sole Launcher (sends them flying) · Floor Sweep (knockdown)'],
     ['← + PUNCH / KICK', 'Insole Hook · Push Kick'],
     ['PUNCH + KICK', 'Throw (press PUNCH or KICK when grabbed to escape)'],
     ['SPECIAL', m.s1.name], ['→ + SPECIAL', m.s2.name], ['← + SPECIAL', m.s3.name],
     ['SPECIAL (meter full)', `ULTIMATE: ${m.ult.name}`],
-    ['Hold ←', 'Block (hold ↓ + ← for low attacks)'],
+    ['Move away from them', 'Block (crouch + away for low attacks)'],
+    ['W / S (or ↑ ↓)', 'Walk into / out of the screen — circle your opponent'],
     ['DODGE', 'Invincible backstep'],
     ['Hold POWER', 'Charge your power bar + regain a little HP (you can\'t block)'],
     ['Tap POWER (bar full)', `${POWERS[fid].name}: ${POWERS[fid].desc}`],
@@ -1026,15 +1028,15 @@ function settings(app) {
 function howto(app) {
   const root = app.uiRoot;
   const k = (arr) => arr.map((c) => `<kbd>${h(c.replace('Key', '').replace('Numpad', 'Num').replace('ShiftLeft', 'L-Shift').replace('ShiftRight', 'R-Shift'))}</kbd>`).join(' / ');
-  const rows = [['Move ◀ ▶ (hold back = block)', 'LEFT', 'RIGHT'], ['Jump', 'UP'], ['Crouch (crouch + back = low block)', 'DOWN'], ['PUNCH — mash for a combo', 'PUNCH'], ['KICK — mash for a combo', 'KICK'], ['SPECIAL (+ → / ← for variants) · ULTIMATE when the meter is full', 'SP'], ['POWER — hold to charge + heal, tap when full', 'CHARGE'], ['DODGE (invincible backstep)', 'DODGE']];
+  const rows = [['Move left / right (away from your opponent = block)', 'LEFT', 'RIGHT'], ['Move into / out of the screen — circle around them (360°)', 'IN_', 'OUT'], ['Jump', 'UP'], ['Crouch (crouch + away = low block)', 'DOWN'], ['PUNCH — mash for a combo', 'PUNCH'], ['KICK — mash for a combo', 'KICK'], ['SPECIAL (+ → / ← for variants) · ULTIMATE when the meter is full', 'SP'], ['POWER — hold to charge + heal, tap when full', 'CHARGE'], ['DODGE (invincible backstep)', 'DODGE']];
   root.innerHTML = `${topbar(app)}
   <div class="page howto">
     <div class="card"><h2>CONTROLS</h2>
       <table><tr><th>Action</th><th>Player 1</th><th>Player 2 (local)</th></tr>
-      ${rows.map(([l, a, b]) => `<tr><td>${l}</td><td>${k([...(KEYMAPS.p1[a] || []), ...(a !== b ? (KEYMAPS.p1[b] || []) : [])])}${{ LEFT: ' or arrows (1 player)', PUNCH: ' or Z', KICK: ' or X', SP: ' or C', CHARGE: ' or V' }[a] || ''}</td><td>${k([...(KEYMAPS.p2[a] || []), ...(a !== b ? (KEYMAPS.p2[b] || []) : [])])}</td></tr>`).join('')}
+      ${rows.map(([l, a, b]) => `<tr><td>${l}</td><td>${k([...(KEYMAPS.p1[a] || []), ...(a !== b ? (KEYMAPS.p1[b] || []) : [])])}${{ LEFT: ' or arrows (1 player)', IN_: ' or ↑ ↓ (1 player)', DOWN: ' or Right Ctrl', PUNCH: ' or Z', KICK: ' or X', SP: ' or C', CHARGE: ' or V' }[a] || ''}</td><td>${k([...(KEYMAPS.p2[a] || []), ...(a !== b ? (KEYMAPS.p2[b] || []) : [])])}</td></tr>`).join('')}
       <tr><td>Throw</td><td><kbd>J</kbd>+<kbd>K</kbd></td><td><kbd>Num1</kbd>+<kbd>Num2</kbd></td></tr>
       <tr><td>Pause</td><td colspan="2"><kbd>Esc</kbd></td></tr></table>
-      <p class="muted">Only 5 buttons. Gamepad: stick move · X punch · A kick · B special · Y power · bumpers dodge · triggers block/parry. Touch: on-screen stick + PUNCH, KICK, SPECIAL, POWER and DODGE buttons appear automatically on phones and tablets.</p>
+      <p class="muted">Gamepad: stick moves in any direction · X punch · A kick · B special · Y power · LB jump · RB dodge · LT crouch · RT block/parry. Touch: on-screen stick + PUNCH, KICK, SPECIAL, POWER and DODGE buttons appear automatically on phones and tablets.</p>
     </div>
     <div class="card"><h2>FIGHTING BASICS</h2><ul class="tips">
       <li><b>High / mid / low:</b> highs whiff on crouching fighters, lows must be blocked crouching, mids and overheads (jump attacks, Heel Drop) must be blocked standing.</li>

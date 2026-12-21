@@ -11,7 +11,7 @@ import { LOOT, POWERS } from '../../shared/powers.js';
 import { buildFighter, buildSneaker, buildSneakerLow, skinColors } from './models.js';
 import { targetPose, lerpPose, JOINTS } from './anim.js';
 import { buildArena, ARENAS } from './arena.js';
-import { wyrmReady, createWyrmFighter } from './wyrm.js';
+import { riggedReady, isRigged, createRiggedFighter } from './rigged.js';
 import { kaykitReady, createKayKitFighter, clipNamed, impactOf, reachOf, crouchTime, attackClipName, ULT_CLIPS } from './kaykit.js';
 import { Particles, Rings, Shake } from './vfx.js';
 
@@ -24,10 +24,10 @@ const firstHitFrame = (m) => (m.hits && m.hits.length ? m.hits[0].at : m.grab ? 
 class FighterView {
   constructor(scene, f) {
     this.def = FIGHTERS[f.id];
-    const isWyrm = f.id === 'wyrm' && wyrmReady();
-    this.kk = kaykitReady() && !isWyrm && f.id !== 'wyrm';
-    this.model = isWyrm
-      ? createWyrmFighter({ colors: skinColors(f.id, f.skin), buildSneaker: buildSneakerLow })
+    const rigged = isRigged(f.id) && riggedReady(f.id);
+    this.kk = kaykitReady() && !isRigged(f.id);
+    this.model = rigged
+      ? createRiggedFighter(f.id, { colors: skinColors(f.id, f.skin), buildSneaker: buildSneakerLow })
       : this.kk
       ? createKayKitFighter(f.id, { skin: f.skin, boss: f.boss, custom: f.custom, colors: skinColors(f.id, f.skin), buildSneaker: buildSneakerLow })
       : buildFighter(f.id, { skin: f.skin, outfit: f.outfit, boss: f.boss, custom: f.custom });
@@ -54,7 +54,7 @@ class FighterView {
     const p = this.pose;
     const J = this.model.J;
     // heavy caped knight: damp hip/torso twist so the cape doesn't swing like a door; limbs stay full
-    const damp = this.model.wyrm ? { hips: 0.4, spine: 0.55, chest: 0.6 } : null;
+    const damp = this.model.damp || null;
     for (const j of JOINTS) {
       const r = p[j];
       const k = damp && damp[j] !== undefined ? damp[j] : 1;
@@ -145,6 +145,7 @@ class FighterView {
       }
       case 'idle':
         if (f.guard === 1) this.play('Blocking', { fade: 0.08 });
+        else if (f.walking === 2) this.play(f.strafe > 0 ? 'Running_Strafe_Left' : 'Running_Strafe_Right', { speed: 0.85 }); // circling the target
         else if (f.walking > 0) this.play('Walking_A', { speed: 1.35 });
         else if (f.walking < 0) this.play('Walking_Backwards', { speed: 1.2 });
         else this.play(idleName);
@@ -234,11 +235,26 @@ export class Renderer3D {
   }
   setQuality(q) {
     this.quality = q;
+    this.applyLevel(q === 'high' ? 0 : 3);
+  }
+  // Quality ladder (adaptive: the game steps down by itself when frames take too long)
+  //  0: sharp (up to 1.75x), shadows, bloom   1: 1.5x, shadows   2: 1.25x, small shadows
+  //  3: 1x, no shadows                          4: 0.8x, no shadows
+  applyLevel(level) {
+    this.level = Math.max(0, Math.min(4, level));
     const mobile = matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? (mobile ? 1.5 : 2) : 1));
-    this.renderer.shadowMap.enabled = q === 'high';
+    const dpr = window.devicePixelRatio || 1;
+    const cap = [mobile ? 1.5 : 1.75, 1.5, 1.25, 1, 0.8][this.level];
+    this.renderer.setPixelRatio(Math.min(dpr, cap));
+    const shadows = this.level <= 2;
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
+      this.scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
+    }
+    const key = this.arena && this.arena.key;
+    if (key && key.shadow) { const sz = this.level >= 2 ? 1024 : 2048; if (key.shadow.mapSize.x !== sz) { key.shadow.mapSize.set(sz, sz); if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; } } }
     this.composer = null;
-    if (q === 'high') {
+    if (this.level === 0) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.35, 1.05);

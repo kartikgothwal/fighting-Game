@@ -120,11 +120,12 @@ export function unlockAll(p) {
   return p;
 }
 
+// everything is unlocked: any real colourway / outfit is owned
 export function ownsSkin(profile, fighter, skin) {
-  return skin === 'og' || profile.items.includes(`shoe-${fighter}-${skin}`);
+  return !!(FIGHTERS[fighter] && FIGHTERS[fighter].sneaker.colorways.some((c) => c.id === skin));
 }
 export function ownsOutfit(profile, fighter, outfit) {
-  return outfit === 'base' || profile.items.includes(`outfit-${fighter}-${outfit}`);
+  return !!(FIGHTERS[fighter] && FIGHTERS[fighter].look.outfits.some((o) => o.id === outfit));
 }
 
 // ---------------- profile ----------------

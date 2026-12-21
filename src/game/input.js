@@ -1,17 +1,18 @@
 // Keyboard (two players), gamepads and touch controls -> simulation input bitmasks.
 import { IN } from '../../shared/core.js';
 
-// Simple controls: move + 5 buttons. Hold back to block, mash PUNCH or KICK to combo,
-// direction + button picks the variant, SPECIAL becomes the ULTIMATE when the Sole Meter is full.
+// Simple controls with 360° movement: WASD walks in any direction around your opponent (you stay
+// facing them), Space jumps, Q crouches, Shift dodges, plus 4 attack buttons. Hold away to block,
+// mash PUNCH or KICK to combo, SPECIAL becomes the ULTIMATE when the Sole Meter is full.
 export const KEYMAPS = {
   p1: {
-    LEFT: ['KeyA'], RIGHT: ['KeyD'], UP: ['KeyW'], DOWN: ['KeyS'],
-    PUNCH: ['KeyJ'], KICK: ['KeyK'], SP: ['KeyL'], CHARGE: ['KeyI'], DODGE: ['Space'],
+    LEFT: ['KeyA'], RIGHT: ['KeyD'], IN_: ['KeyW'], OUT: ['KeyS'], UP: ['Space'], DOWN: ['KeyQ'],
+    PUNCH: ['KeyJ'], KICK: ['KeyK'], SP: ['KeyL'], CHARGE: ['KeyI'], DODGE: ['ShiftLeft'],
   },
-  // single-player also accepts arrow keys + Z X C V
-  p1solo: { LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], UP: ['ArrowUp'], DOWN: ['ArrowDown'], PUNCH: ['KeyZ'], KICK: ['KeyX'], SP: ['KeyC'], CHARGE: ['KeyV'] },
+  // single-player also accepts arrow keys + Z X C V (Right Ctrl crouches)
+  p1solo: { LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], IN_: ['ArrowUp'], OUT: ['ArrowDown'], DOWN: ['ControlRight'], PUNCH: ['KeyZ'], KICK: ['KeyX'], SP: ['KeyC'], CHARGE: ['KeyV'] },
   p2: {
-    LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], UP: ['ArrowUp'], DOWN: ['ArrowDown'],
+    LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], IN_: ['ArrowUp'], OUT: ['ArrowDown'], UP: ['Numpad5', 'Semicolon'], DOWN: ['NumpadDecimal', 'Quote'],
     PUNCH: ['Numpad1', 'KeyM'], KICK: ['Numpad2', 'Comma'], SP: ['Numpad3', 'Period'], CHARGE: ['Numpad0', 'Slash'], DODGE: ['NumpadEnter', 'ShiftRight'],
   },
 };
@@ -55,14 +56,16 @@ function padBits(pad) {
   let b = 0;
   if (B(14) || ax < -0.45) b |= IN.LEFT;
   if (B(15) || ax > 0.45) b |= IN.RIGHT;
-  if (B(12) || ay < -0.6) b |= IN.UP;
-  if (B(13) || ay > 0.55) b |= IN.DOWN;
+  if (B(12) || ay < -0.45) b |= IN.IN_; // stick / d-pad: 360° movement
+  if (B(13) || ay > 0.45) b |= IN.OUT;
   if (B(2)) b |= IN.PUNCH; // X / Square
   if (B(0)) b |= IN.KICK; // A / Cross
   if (B(1)) b |= IN.SP; // B / Circle
   if (B(3)) b |= IN.CHARGE; // Y / Triangle
-  if (B(4) || B(5)) b |= IN.DODGE; // bumpers
-  if (B(6) || B(7)) b |= IN.BL; // triggers: block / parry
+  if (B(4)) b |= IN.UP; // LB: jump
+  if (B(5)) b |= IN.DODGE; // RB: dodge
+  if (B(6)) b |= IN.DOWN; // LT: crouch
+  if (B(7)) b |= IN.BL; // RT: block / parry
   return b;
 }
 function pads() {
@@ -101,7 +104,8 @@ export function buildTouchControls(root) {
   root.innerHTML = `
     <div class="tc-stick" data-stick><div class="tc-knob"></div></div>
     <div class="tc-buttons simple">
-      <button data-b="DODGE" class="tc-s">DODGE</button><button data-b="CHARGE" class="tc-chg">POWER</button>
+      <button data-b="UP" class="tc-s">JUMP</button><button data-b="DODGE" class="tc-s">DODGE</button>
+      <button data-b="CHARGE" class="tc-chg tc-wide">POWER</button>
       <button data-b="PUNCH" class="tc-big">PUNCH</button><button data-b="KICK" class="tc-big">KICK</button>
       <button data-b="SP" class="tc-sp tc-wide">SPECIAL</button>
     </div>`;
@@ -139,8 +143,8 @@ export function buildTouchControls(root) {
     const dead = max * 0.3;
     if (dx < -dead) b |= IN.LEFT;
     if (dx > dead) b |= IN.RIGHT;
-    if (dy < -dead * 1.6) b |= IN.UP;
-    if (dy > dead) b |= IN.DOWN;
+    if (dy < -dead) b |= IN.IN_; // 360° movement: up/down on the stick walks into / out of the screen
+    if (dy > dead) b |= IN.OUT;
     held.set('stick', b);
     update();
   };

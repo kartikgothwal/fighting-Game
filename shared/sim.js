@@ -83,11 +83,18 @@ const isAir = (f) => f.y > 0.001;
 // LEFT / RIGHT are screen directions. Pressing toward your target = forward, away from it = back
 // (which also blocks); when the target is mostly in front of / behind you on screen, LEFT/RIGHT
 // simply walk you left / right on screen.
+// 360° movement: LEFT/RIGHT/IN_/OUT give a direction on the floor relative to the camera.
+// Toward your target = forward, away = back (blocks); anything else circles around the target.
 function dirs(s, f, inp) {
   const lr = (inp & IN.RIGHT ? 1 : 0) - (inp & IN.LEFT ? 1 : 0);
+  const ud = (inp & IN.IN_ ? 1 : 0) - (inp & IN.OUT ? 1 : 0);
   const rx = s.camN.z, rz = -s.camN.x; // screen-right on the floor
-  const dot = lr * (rx * f.fx + rz * f.fz);
-  return { fwd: dot > 0.35, back: dot < -0.35, lr, rx, rz, down: !!(inp & IN.DOWN), up: !!(inp & IN.UP) };
+  let mx = rx * lr - s.camN.x * ud, mz = rz * lr - s.camN.z * ud; // into the screen = -camN
+  const ml = Math.sqrt(mx * mx + mz * mz);
+  if (ml > 0) { mx /= ml; mz /= ml; }
+  const dot = ml > 0 ? mx * f.fx + mz * f.fz : 0;
+  const side = ml > 0 ? mx * f.fz - mz * f.fx : 0; // + = to the fighter's left
+  return { fwd: dot > 0.35, back: dot < -0.35, moving: ml > 0, mx, mz, strafe: Math.abs(dot) <= 0.35 ? (side > 0 ? 1 : -1) : 0, lr, rx, rz, down: !!(inp & IN.DOWN), up: !!(inp & IN.UP) };
 }
 function bufHas(f, bit, frame, within = BUFFER_FRAMES) {
   for (let i = f.buf.length - 1; i >= 0; i--) {
@@ -260,7 +267,7 @@ function control(s, f) {
     f.st = 'sidestep'; f.stf = 18; f.ssDir = (pressed & IN.SSU) ? 1 : -1; ev(s, { t: 'step', who: f.slot }); return;
   }
   if (d.up && (pressed & IN.UP)) {
-    f.st = 'prejump'; f.stf = 4; f.jumpDir = d.fwd ? 1 : d.back ? -1 : 0; return;
+    f.st = 'prejump'; f.stf = 4; f.jumpDir = d.fwd ? 1 : d.back ? -1 : 0; f.jx = d.moving ? d.mx : 0; f.jz = d.moving ? d.mz : 0; return;
   }
   // stance & walking
   const blockBtn = !!(inp & IN.BL);
@@ -268,12 +275,13 @@ function control(s, f) {
   f.st = d.down ? 'crouch' : 'idle';
   f.guard = 0;
   if (blockBtn || d.back) f.guard = d.down ? 2 : 1; // 1 = stand guard, 2 = crouch guard
-  if (!d.down && !blockBtn && d.lr) {
-    // walk exactly the way the player pressed on screen
-    const sp = f.walk * spdMul(f) * (d.fwd ? FIGHTERS[f.id].walk : d.back ? 0.8 : 0.9);
-    f.vx = d.rx * d.lr * sp; f.vz = d.rz * d.lr * sp;
-    f.walking = d.back ? -1 : 1;
-  } else f.walking = 0;
+  if (!d.down && !blockBtn && d.moving) {
+    // walk exactly the way the player pressed, in any direction (facing stays locked on the target)
+    const sp = f.walk * spdMul(f) * (d.fwd ? FIGHTERS[f.id].walk : d.back ? 0.8 : 0.92);
+    f.vx = d.mx * sp; f.vz = d.mz * sp;
+    f.walking = d.back ? -1 : d.strafe ? 2 : 1;
+    f.strafe = d.strafe;
+  } else { f.walking = 0; f.strafe = 0; }
 }
 
 function pushApart(a, b, amt) {
@@ -731,8 +739,8 @@ function tickFighter(s, f) {
     case 'prejump':
       if (--f.stf <= 0) {
         f.st = 'jump'; f.vy = 0.165; f.y = 0.01; f.airAttackUsed = false;
-        const j = f.jumpDir || 0;
-        f.vx = f.fx * 0.045 * j; f.vz = f.fz * 0.045 * j;
+        // jump the way you were moving (any direction), or straight up when standing
+        f.vx = (f.jx || 0) * 0.045; f.vz = (f.jz || 0) * 0.045;
         ev(s, { t: 'jump', who: f.slot });
       }
       break;
@@ -1092,7 +1100,7 @@ export function snapshot(s) {
     f: s.f.map((f) => ({
       slot: f.slot, id: f.id, skin: f.skin, outfit: f.outfit, effect: f.effect, victory: f.victory, boss: f.boss, name: f.name, maxHp: f.maxHp, hp: r3(f.hp),
       x: r3(f.x), z: r3(f.z), y: r3(f.y), vx: r3(f.vx), vz: r3(f.vz), fx: r3(f.fx), fz: r3(f.fz), st: f.st, stf: f.stf, mv: f.mv, mf: f.mf,
-      crouch: f.crouch, guard: f.guard, combo: f.combo, meter: r3(f.meter), cd: f.cd, side: f.side, invuln: f.invuln, phase2: f.phase2, walking: f.walking || 0, ssDir: f.ssDir || 0, dodgeInv: !!f.dodgeInv,
+      crouch: f.crouch, guard: f.guard, combo: f.combo, meter: r3(f.meter), cd: f.cd, side: f.side, invuln: f.invuln, phase2: f.phase2, walking: f.walking || 0, strafe: f.strafe || 0, ssDir: f.ssDir || 0, dodgeInv: !!f.dodgeInv,
       tgt: f.tgt, out: f.out, pts: f.pts, power: r3(f.power), pw: f.pw, lb: f.lb, shield: r3(f.shield), hs: f.hs, up: f.up,
     })),
     stats: s.stats,

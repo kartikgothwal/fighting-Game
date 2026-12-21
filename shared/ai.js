@@ -49,12 +49,22 @@ function moveReachMax(m) {
 }
 
 // symbolic plan step -> input bits, evaluated at emission time so sides stay correct
+// camera axis of the match being thought about (set by aiThink): lets the AI walk straight at
+// its target in any direction (360° movement), not only along the screen's left/right
+let camN = { x: 0, z: 1 };
+function dirBits(me, sign) {
+  const fx = me.fx * sign, fz = me.fz * sign;
+  const rx = camN.z, rz = -camN.x;
+  const lr = fx * rx + fz * rz, ud = -(fx * camN.x + fz * camN.z);
+  let b = 0;
+  if (lr > 0.38) b |= IN.RIGHT; else if (lr < -0.38) b |= IN.LEFT;
+  if (ud > 0.38) b |= IN.IN_; else if (ud < -0.38) b |= IN.OUT;
+  return b;
+}
 function bitsFor(me, step) {
   let b = 0;
-  const fwd = me.side < 0 ? IN.RIGHT : IN.LEFT;
-  const back = me.side < 0 ? IN.LEFT : IN.RIGHT;
-  if (step.f) b |= fwd;
-  if (step.b) b |= back;
+  if (step.f) b |= dirBits(me, 1);
+  if (step.b) b |= dirBits(me, -1);
   if (step.d) b |= IN.DOWN;
   if (step.u) b |= IN.UP;
   if (step.k) b |= step.k;
@@ -88,6 +98,7 @@ function queueCombo(ai, tokens, gap, confirm) {
 }
 
 export function aiThink(s, i) {
+  camN = s.camN;
   const ai = s.ai[i];
   const p = P(ai);
   const me = s.f[i];

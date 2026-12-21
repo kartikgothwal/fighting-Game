@@ -3,3 +3,9 @@ by Kay Lousberg (https://kaylousberg.com), licensed CC0 1.0 (public domain).
 Source: https://github.com/KayKit-Game-Assets
 Optimised for the web with tools/optimize-models.mjs (weapons removed, animations trimmed,
 meshopt-compressed). Sneakers are the game's own procedural models.
+
+"Warrior Toy" by 3dhdscan — https://sketchfab.com/3d-models/warrior-toy-a01f57189100463cbd9c75a127609e79
+Licensed CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/). Changes: decimated to ~14k triangles,
+textures reduced to 1024px, display base removed, auto-rigged and animated for the game (as "Twin Blade").
+
+"Dragon Nemesis — The Infernal Wyrm": supplied by the project owner (compressed and auto-rigged).

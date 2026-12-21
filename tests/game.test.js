@@ -195,7 +195,7 @@ test('simple controls: mashing PUNCH auto-combos into the signature; direction p
   toFight(s, () => [0, 0]);
   const me = s.f[0], op = s.f[1];
   // walk in close
-  while (Math.hypot(me.x - op.x, me.z - op.z) > 0.9) st2(s, [IN2.RIGHT, 0]);
+  for (let g = 0; g < 600 && Math.hypot(me.x - op.x, me.z - op.z) > 1.0; g++) st2(s, [IN2.RIGHT, 0]);
   const seen = new Set();
   for (let i = 0; i < 90; i++) { st2(s, [i % 6 < 2 ? IN2.PUNCH : 0, 0]); if (me.mv) seen.add(me.mv); }
   assert.ok(seen.has('jab') && seen.has('jab2'), 'jab chain');
@@ -209,4 +209,19 @@ test('simple controls: mashing PUNCH auto-combos into the signature; direction p
   me.meter = 100;
   st2(s, [IN2.SP, 0]);
   assert.equal(me.mv, 'ult');
+});
+
+test('360° movement: walking into the screen circles the target while still facing it; moving away blocks', () => {
+  const s = cm2({ p1: { fighter: 'streetking' }, p2: { fighter: 'velocity' }, seed: 4, arena: 'flagship' });
+  toFight(s, () => [0, 0]);
+  const me = s.f[0], op = s.f[1];
+  const z0 = me.z;
+  for (let i = 0; i < 40; i++) st2(s, [IN2.IN_, 0]);
+  assert.ok(Math.abs(me.z - z0) > 0.3 || Math.abs(me.x - -1.7) > 0.3, 'moved in depth');
+  // still facing the opponent
+  const dx = op.x - me.x, dz = op.z - me.z, d = Math.hypot(dx, dz);
+  assert.ok(me.fx * dx / d + me.fz * dz / d > 0.95, 'facing target');
+  // stepping straight away from the opponent blocks
+  for (let i = 0; i < 3; i++) st2(s, [me.side < 0 ? IN2.LEFT : IN2.RIGHT, 0]);
+  assert.equal(me.guard, 1);
 });

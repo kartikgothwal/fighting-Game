@@ -71,7 +71,7 @@ export class Hud {
       <div class="cutin"><div class="cutin-inner"><div class="cutin-name"></div><div class="cutin-move"></div></div></div>
       <div class="popups"></div>
       <div class="flash"></div>
-      ${you >= 0 ? `<div class="ctrl-hint"><span><kbd>A</kbd><kbd>D</kbd>move</span><span><kbd>W</kbd>jump</span><span>hold back = <b>block</b></span><span><kbd>J</kbd>punch</span><span><kbd>K</kbd>kick</span><span><kbd>L</kbd>special</span><span><kbd>I</kbd>power</span><span><kbd>Space</kbd>dodge</span><span class="muted">arrows + Z X C V also work</span></div>` : ''}`;
+      ${you >= 0 ? `<div class="ctrl-hint"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>move 360°</span><span><kbd>Space</kbd>jump</span><span><kbd>Q</kbd>crouch</span><span>move away = <b>block</b></span><span><kbd>J</kbd>punch</span><span><kbd>K</kbd>kick</span><span><kbd>L</kbd>special</span><span><kbd>I</kbd>power</span><span><kbd>Shift</kbd>dodge</span><span class="muted">arrows + Z X C V also work</span></div>` : ''}`;
     this.sideSlots = this.brawl ? [this.focus] : [0, 1];
     this.el = {
       sides: this.sideSlots.map((_, k) => root.querySelector('.hud-' + k)),
